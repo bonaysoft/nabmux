@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { channelQueries, parseChannel, wantedDrives } from './telegram'
+import { channelQueries, parseChannel, splitYear, wantedDrives } from './telegram'
 
 const post = (body: string, q = '庆余年') => parseChannel('<div class="tgme_widget_message_text">' + body + '</div>', q)
 
@@ -71,4 +71,30 @@ test('[spec: telegram/providers] narrow the channel query by drive keyword and f
   ])
   expect(channelQueries('庆余年', new Set(['quark', 'xunlei', 'baidu', 'uc']))).toEqual(['庆余年'])
   expect(post('庆余年<br>https://pan.quark.cn/s/abcdef')).toHaveLength(1)
+})
+
+test('[spec: telegram/year] a year in the query matches any bracketing and yields to posts with no year', () => {
+  const q = '第二十条 2024'
+  const link = '<br>https://pan.quark.cn/s/abcdefgh'
+  for (const label of [
+    '第二十条(2024)  4K 60fps',
+    '第二十条[2024] 4K',
+    '第二十条.2024.2160p',
+    '第二十条（2024）4K',
+    '第二十条 2024',
+    '第二十条 4K 60fps',
+  ])
+    expect(post(label + link, q), label).toHaveLength(1)
+  expect(post('第二十条(2023) 4K' + link, q)).toEqual([])
+  expect(post('第二十条(2023) 2024 4K' + link, q)).toHaveLength(1)
+  expect(post('其他剧(2024)' + link, q)).toEqual([])
+  expect(post('第二十条(2023)' + link, '第二十条')).toHaveLength(1)
+})
+test('[spec: telegram/year] Telegram is searched by title only', () => {
+  expect(splitYear('第二十条 2024')).toEqual({ title: '第二十条', year: '2024' })
+  expect(splitYear('Movie (2024)')).toEqual({ title: 'Movie', year: '2024' })
+  expect(splitYear('2012')).toEqual({ title: '2012', year: undefined })
+  expect(splitYear('庆余年')).toEqual({ title: '庆余年', year: undefined })
+  const { title } = splitYear('庆余年 2024')
+  expect(channelQueries(title, new Set(['quark']))).toEqual(['庆余年 quark'])
 })

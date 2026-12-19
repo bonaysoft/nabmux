@@ -75,6 +75,14 @@ Feature: Search public Telegram channels from NabMux
     And torrents and magnets, and a search without the list, keep their existing behavior
     And capabilities list provider among the supported parameters
 
+  @telegram/year
+  Scenario: A year in the search
+    Given a client searches for "<title> <year>"
+    When NabMux searches public channels
+    Then each channel is asked for the title alone
+    And a post matches when it carries that year in any brackets or punctuation, or carries no year at all
+    And a post that carries only a different year is excluded
+
   @telegram/metadata
   Scenario: Report only verified share metadata
     Given readable cloud shares with full, partial or unavailable metadata

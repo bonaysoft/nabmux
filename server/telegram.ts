@@ -99,6 +99,12 @@ const words = (s: string) =>
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu, '')
+const YEAR = /(?<![0-9])(?:19|20)\d{2}(?![0-9])/g
+export function splitYear(q: string) {
+  const text = q.normalize('NFKC').trim()
+  const match = /^(.*?)[\s([{]*((?:19|20)\d{2})[\s)\]}]*$/.exec(text)
+  return match && words(match[1]) ? { title: match[1].trim(), year: match[2] } : { title: text, year: undefined }
+}
 function markers(title: string) {
   const digits = '零一二三四五六七八九十'
   return title
@@ -117,7 +123,8 @@ export function parseChannel(html: string, q?: string) {
   const messages = $('.tgme_widget_message_text')
   if (!messages.length && !$('.tgme_channel_history').length) throw new HTTPException(502)
   const items: TelegramResult[] = []
-  const query = words(q ?? '')
+  const { title: wantedTitle, year } = splitYear(q ?? '')
+  const query = words(wantedTitle)
   if (q !== undefined && !query) return items
   messages.each((_, node) => {
     const message = $(node)
@@ -157,6 +164,9 @@ export function parseChannel(html: string, q?: string) {
       const label =
         inline.length > 1 && inline.includes(entry) ? heading(line) : digest ? heading(lines[index - 1]) : title
       if (!label || !words(label).includes(query)) continue
+      // [spec: telegram/year]
+      const years = label.normalize('NFKC').match(YEAR)
+      if (year && years && !years.includes(year)) continue
       const name = markers(label)
       const tv = /(?:S\d{1,4}(?:E\d+)?(?![a-z0-9])|\b\d+x\d+\b|剧集|连续剧|全\d+集|\d+季|更新至)/i.test(name)
       for (const [i, match] of links.entries()) {
@@ -212,7 +222,9 @@ async function fetchChannel(platform: string, search: string | undefined) {
 export async function searchChannel(platform: string, q?: string, wanted?: Set<string>) {
   if (!telegram(platform)) throw new HTTPException(400)
   const pages = await Promise.allSettled(
-    (q ? channelQueries(q, wanted) : [q]).map(async (search) => parseChannel(await fetchChannel(platform, search), q)),
+    (q ? channelQueries(splitYear(q).title, wanted) : [q]).map(async (search) =>
+      parseChannel(await fetchChannel(platform, search), q),
+    ),
   )
   const items = new Map<string, TelegramResult>()
   for (const page of pages)

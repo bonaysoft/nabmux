@@ -21,6 +21,8 @@ const metadata = success.extend({
   needAccessCode: z.union([z.literal(0), z.literal(1)]),
   accessCode: z.string().optional(),
 })
+const PAGE = 100
+const MAX_FOLDER_REQUESTS = 6
 const entries = z.array(z.object({ id, size: z.unknown().optional() })).optional()
 const directory = success.extend({
   fileListAO: z.object({ count: z.number().int().positive(), fileList: entries, folderList: entries }),
@@ -47,29 +49,51 @@ export async function tianyiListing(code: string, pwd: string, signal: AbortSign
       await request('getShareInfoByCodeV2', { shareCode: pwd ? `${code}（访问码：${pwd}）` : code }),
     )
     if (info.needAccessCode && (!pwd || info.accessCode !== pwd)) return false
-    const { fileListAO, expireTime } = directory.parse(
-      await request('listShareDir', {
-        shareId: String(info.shareId),
-        fileId: String(info.fileId),
-        shareMode: String(info.shareMode),
-        isFolder: String(info.isFolder),
-        accessCode: pwd,
-        pageNum: '1',
-        pageSize: '1',
-      }),
-    )
+    const list = async (fileId: string, isFolder: boolean) =>
+      directory.parse(
+        await request('listShareDir', {
+          shareId: String(info.shareId),
+          fileId,
+          shareMode: String(info.shareMode),
+          isFolder: String(isFolder),
+          accessCode: pwd,
+          pageNum: '1',
+          pageSize: String(PAGE),
+        }),
+      )
+    const { fileListAO, expireTime } = await list(String(info.fileId), info.isFolder)
     const { fileList = [], folderList = [] } = fileListAO
     if (!fileList.length && !folderList.length) return false
     const expiresAt = expires(info.expireTime || expireTime)
     const shareName = name(info.fileName)
     if (!info.isFolder) return { shareName, expiresAt, shareKind: 'file', files: 1, size: count(info.fileSize) }
-    const totals =
-      !folderList.length && fileList.length === fileListAO.count
-        ? summarize(
-            fileList.map((file) => ({ folder: false, size: file.size })),
-            fileListAO.count,
-          )
-        : {}
+    let budget = MAX_FOLDER_REQUESTS
+    let complete = true
+    const sizes: unknown[] = []
+    const walk = async (ao: typeof fileListAO) => {
+      const { fileList: files = [], folderList: folders = [] } = ao
+      if (ao.count !== files.length + folders.length) complete = false
+      for (const file of files) sizes.push(file.size)
+      for (const folder of folders) {
+        if (!complete) return
+        if (budget-- <= 0) {
+          complete = false
+          return
+        }
+        try {
+          await walk((await list(String(folder.id), true)).fileListAO)
+        } catch {
+          complete = false
+        }
+      }
+    }
+    await walk(fileListAO)
+    const totals = complete
+      ? summarize(
+          sizes.map((size) => ({ folder: false, size })),
+          sizes.length,
+        )
+      : {}
     return { shareName, expiresAt, shareKind: 'folder', size: totals.size, files: totals.files }
   } catch {
     return false
