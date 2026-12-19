@@ -2538,6 +2538,57 @@ test('[spec: telegram/drives] carry each verified provider and passcode from Tel
   }
 })
 
+test('[spec: telegram/providers] verify and search only the drives a client wants', async () => {
+  const { cookie } = await fresh()
+  const asked: (string | null)[] = []
+  const upstream = telegramUpstream({
+    channel: (_channel, q) => {
+      asked.push(q)
+      return new Response(`<section class="tgme_channel_history"><div class="tgme_widget_message_text">
+      ${movieTitle} 2160p<br/><a href="https://pan.quark.cn/s/AbC1234DefG">q</a><br/>
+      <a href="https://pan.xunlei.com/s/AbC1234DefG">x</a><br/>
+      <a href="https://115.com/s/AbC1234DefG">115</a><br/>
+      <a href="${magnetLink}">m</a></div></section>`)
+    },
+  })
+  const check = vi.spyOn(shareCheck, 'confirmed').mockResolvedValue({ verifiedAt: new Date().toISOString() })
+  try {
+    const id = await saveChannel(cookie)
+    const key = await clientKey(cookie, ['cloudshare', 'torrent'])
+    const search = async (extra = '') => {
+      asked.length = 0
+      check.mockClear()
+      const response = await call(`/api?t=movie&q=${movieTitle}&indexer=${id}${extra}`, undefined, key)
+      expect(response.status).toBe(200)
+      return (await response.text()).match(/<item>.*?<\/item>/gs) ?? []
+    }
+    const providers = (items: string[]) =>
+      items.flatMap((item) => /name="provider" value="([^"]+)"/.exec(item)?.[1] ?? [])
+    expect(await (await call('/api?t=caps', undefined, key)).text()).toMatch(
+      /<movie-search[^>]*supportedParams="[^"]*provider/,
+    )
+    const all = await search()
+    expect(providers(all).sort()).toEqual(['115', 'quark', 'xunlei'])
+    expect(asked).toEqual([movieTitle])
+    expect(check).toHaveBeenCalledTimes(3)
+    const quark = await search('&provider=quark,nonsense')
+    expect(providers(quark)).toEqual(['quark'])
+    expect(quark.some((item) => item.includes('magnet:'))).toBe(true)
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(check.mock.calls[0][0]).toMatchObject({ provider: 'quark' })
+    expect(asked).toEqual([`${movieTitle} quark`])
+    expect(providers(await search('&provider=nonsense')).sort()).toEqual(['115', 'quark', 'xunlei'])
+    expect(providers(await search('&provider='))).toHaveLength(3)
+    expect(providers(await search('&provider=xunlei,115')).sort()).toEqual(['115', 'xunlei'])
+    expect(asked).toEqual([movieTitle, `${movieTitle} xunlei`])
+    expect(providers(await search('&provider=quark,xunlei,baidu,aliyundrive')).sort()).toEqual(['quark', 'xunlei'])
+    expect(asked).toEqual([movieTitle])
+  } finally {
+    check.mockRestore()
+    upstream.mockRestore()
+  }
+})
+
 test('[spec: telegram/reliability] deduplicate before paging and distinguish an unavailable channel from no hits', async () => {
   const { cookie } = await fresh()
   const upstream = telegramUpstream()

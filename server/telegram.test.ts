@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { parseChannel } from './telegram'
+import { channelQueries, parseChannel, wantedDrives } from './telegram'
 
 const post = (body: string, q = '庆余年') => parseChannel('<div class="tgme_widget_message_text">' + body + '</div>', q)
 
@@ -54,4 +54,21 @@ test('[spec: telegram/drives] recognize PikPak posts with a title below the link
   expect(post('https://mypikpak.com/s/Abc123<br>庆余年 第二季<br>https://t.me/example')).toMatchObject([
     { id: 'pikpak:Abc123', title: '庆余年  S02' },
   ])
+})
+
+test('[spec: telegram/providers] narrow the channel query by drive keyword and fall back to the plain title', () => {
+  expect(wantedDrives('quark, nonsense')).toEqual(new Set(['quark']))
+  expect(wantedDrives('nonsense')).toBeUndefined()
+  expect(wantedDrives(undefined)).toBeUndefined()
+  expect(channelQueries('庆余年')).toEqual(['庆余年'])
+  expect(channelQueries('庆余年', new Set(['quark']))).toEqual(['庆余年 quark'])
+  expect(channelQueries('庆余年', new Set(['aliyundrive']))).toEqual(['庆余年 alipan', '庆余年 aliyundrive'])
+  expect(channelQueries('庆余年', new Set(['quark', '115']))).toEqual(['庆余年', '庆余年 quark'])
+  expect(channelQueries('庆余年', new Set(['quark', 'xunlei', 'baidu']))).toEqual([
+    '庆余年 quark',
+    '庆余年 xunlei',
+    '庆余年 baidu',
+  ])
+  expect(channelQueries('庆余年', new Set(['quark', 'xunlei', 'baidu', 'uc']))).toEqual(['庆余年'])
+  expect(post('庆余年<br>https://pan.quark.cn/s/abcdef')).toHaveLength(1)
 })

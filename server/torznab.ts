@@ -88,6 +88,7 @@ export async function capabilities(c: C) {
     ebook && 'ebook',
     codes.has(3030) && 'audiobook',
   ].filter(Boolean)
+  const drive = served.includes('cloudshare') ? ',provider' : ''
   const mode = (available: boolean, extra = '') =>
     available
       ? { '@_available': 'yes', '@_supportedParams': 'q,source,indexer,cat,limit,offset' + extra }
@@ -102,11 +103,11 @@ export async function capabilities(c: C) {
     },
     limits: { '@_max': 300, '@_default': 100 },
     searching: {
-      search: mode(!!instances.length, audio ? ',quality' : ''),
+      search: mode(!!instances.length, (audio ? ',quality' : '') + drive),
       'book-search': mode(ebook),
       'music-search': mode(audio || album, ',artist,album,track,quality'),
-      'movie-search': mode(has(2000)),
-      'tv-search': mode(has(5000), ',season,ep'),
+      'movie-search': mode(has(2000), drive),
+      'tv-search': mode(has(5000), ',season,ep' + drive),
     },
     categories: { category },
   }
