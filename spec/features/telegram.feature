@@ -75,6 +75,15 @@ Feature: Search public Telegram channels from NabMux
     And unknown totals and incomplete page sizes are omitted, including for folders
     And torrents and magnets are unchanged
 
+  @telegram/quality
+  Scenario: Name a share's quality from its files
+    Given a readable cloud share whose Telegram title gives no resolution, source, HDR or codec
+    And its listing holds a video file whose name gives them
+    When a client searches through Torznab or the console
+    Then the result's title gains the quality the largest video file names, after the Telegram title
+    And the result reports that file's name
+    And quality the Telegram title already gives is kept, and a share whose files name no quality keeps its title
+
   @telegram/xunlei
   Scenario: Confirm public Xunlei shares
     When a Telegram post links to a public Xunlei share

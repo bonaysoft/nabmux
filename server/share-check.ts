@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { privateTrackerFetch } from './network'
-import { count, expires, name, type ShareDetails, summarize } from './share-details'
+import { count, expires, largestVideo, name, type ShareDetails, summarize, videoName } from './share-details'
 import { mobileListing } from './share-mobile'
 import { pikpakListing } from './share-pikpak'
 import { tianyiListing } from './share-tianyi'
@@ -152,7 +152,7 @@ async function listing(share: Share, signal: AbortSignal): Promise<ShareDetails 
         ver: '2',
         pr,
         pdir_fid: '0',
-        _size: '1',
+        _size: '50',
         _fetch_share: '1',
       })
       const detail = await request(base + 'detail?' + params, signal, ref)
@@ -170,6 +170,23 @@ async function listing(share: Share, signal: AbortSignal): Promise<ShareDetails 
         .parse(detail)
       const info = listingPage.data.share
       const expiration = info?.expired_at ?? data.expired_at
+      const folder = listingPage.data.list.find((f) => (f.dir as unknown) === true)
+      let inner: string | undefined
+      // [spec: telegram/quality]
+      if (folder && !listingPage.data.list.some((f) => (f.dir as unknown) !== true && videoName(f.file_name))) {
+        params.set('pdir_fid', String(folder.fid))
+        params.delete('_fetch_share')
+        inner = await request(base + 'detail?' + params, signal, ref)
+          .then((page) =>
+            largestVideo(
+              quark
+                .extend({ data: z.object({ list: entries('fid') }) })
+                .parse(page)
+                .data.list.map((f) => ({ name: f.file_name, folder: (f.dir as unknown) === true, size: f.size })),
+            ),
+          )
+          .catch(() => undefined)
+      }
       return summarize(
         listingPage.data.list.map((f) => ({
           name: f.file_name,
@@ -179,6 +196,7 @@ async function listing(share: Share, signal: AbortSignal): Promise<ShareDetails 
         listingPage.metadata?._total ?? info?.file_num,
         {
           shareName: name(info?.title) ?? name(data.title),
+          fileName: inner,
           size: count(info?.size) || undefined,
           files: count(info?.file_only_num) || undefined,
           expiresAt: info?.expired_type === 0 || expiration === 4102416000000 ? undefined : expires(expiration),

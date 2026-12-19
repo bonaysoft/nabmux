@@ -86,9 +86,10 @@ test('[spec: telegram/metadata] Mobile publishes the share name and size only fo
   expect(await mobileListing('sample', '', signal)).toEqual({ shareName: 'Public series', shareKind: 'folder' })
   expect(await mobileListing('sample', '', signal)).toEqual({
     shareName: 'Movie.mp4',
+    fileName: 'Movie.mp4',
     shareKind: 'file',
     size: 123456,
     files: 1,
   })
-  expect(await mobileListing('sample', '', signal)).toEqual({ shareKind: 'collection' })
+  expect(await mobileListing('sample', '', signal)).toEqual({ shareKind: 'collection', fileName: 'Movie.mp4' })
 })

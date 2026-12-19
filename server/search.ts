@@ -9,6 +9,7 @@ import { currentRevision, TunnelError, withExit } from './network'
 import { MusicResourceUnavailableError, type SearchTrack } from './providers'
 import { searchCache } from './search-cache'
 import { confirmed } from './share-check'
+import { withQuality } from './share-details'
 import { batchSize, musicCategory, sourceBatches } from './source-order'
 import { withRecovery } from './source-recovery'
 import { searchChannel, type TelegramResult, telegram } from './telegram'
@@ -237,7 +238,10 @@ export async function matches(c: C) {
       if (!('delivery' in track)) return [hit]
       if (seen.has(track.id)) return []
       seen.add(track.id)
-      if (track.delivery === 'cloudshare' && typeof info === 'object') return [{ ...hit, track: { ...track, ...info } }]
+      if (track.delivery === 'cloudshare' && typeof info === 'object') {
+        const title = withQuality(track.title, info.fileName, info.shareName)
+        return [{ ...hit, track: { ...track, ...info, title } }]
+      }
       return [hit]
     }),
     failed,

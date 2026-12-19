@@ -1,9 +1,22 @@
 export type ShareDetails = {
   shareName?: string
+  fileName?: string
   size?: number
   files?: number
   shareKind?: 'file' | 'folder' | 'collection'
   expiresAt?: string
+}
+
+const VIDEO = /\.(?:mkv|mp4|m4v|m2ts|ts|avi|mov|wmv|iso|rmvb|flv|webm)$/i
+
+export function videoName(value: unknown) {
+  return typeof value === 'string' && VIDEO.test(value)
+}
+export function largestVideo(entries: { name?: unknown; size?: unknown; folder?: boolean }[]) {
+  const video = entries
+    .filter((entry) => entry.folder !== true && videoName(entry.name))
+    .sort((a, b) => (count(b.size) ?? 0) - (count(a.size) ?? 0))[0]
+  return video && name(video.name)
 }
 
 export function count(value: unknown) {
@@ -38,6 +51,7 @@ export function summarize(
   details: ShareDetails = {},
 ): ShareDetails {
   const result = { ...details }
+  result.fileName ??= largestVideo(entries)
   const n = count(total)
   if (n && n > 1) result.shareKind ??= 'collection'
   if (!n || n !== entries.length) return result
@@ -51,4 +65,23 @@ export function summarize(
     result.size ??= count(bytes)
   }
   return result
+}
+
+const QUALITY = [
+  /(?<![a-z0-9])(?:2160p|4k|1080[pi]|720p|480p)(?![a-z0-9])/i,
+  /(?<![a-z0-9])(?:remux|blu-?ray|bdrip|web-?dl|webrip|hdtv|dvdrip)(?![a-z0-9])/i,
+  /(?<![a-z0-9])(?:hdr10\+|hdr10|hdr|dovi|dv|dolby[ .]vision)(?=$|[^a-z0-9+])/i,
+  /(?<![a-z0-9])(?:x26[45]|h\.?26[45]|hevc|avc|av1)(?![a-z0-9])/i,
+]
+// [spec: telegram/quality]
+export function withQuality(title: string, ...sources: (string | undefined)[]) {
+  const added = QUALITY.flatMap((pattern) => {
+    if (pattern.test(title)) return []
+    for (const source of sources) {
+      const found = source && pattern.exec(source.replace(/\.[a-z0-9]{2,4}$/i, ''))?.[0]
+      if (found) return [found]
+    }
+    return []
+  })
+  return added.length ? `${title} ${added.join(' ')}` : title
 }
