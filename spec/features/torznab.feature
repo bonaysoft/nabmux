@@ -35,7 +35,8 @@ Feature: Search enabled indexers from one client endpoint
   Scenario: Avoid repeated work on the same source
     Given repeated identical searches under unchanged credentials
     When searches overlap, return empty or repeatedly fail
-    Then shared work and short-lived results reduce calls and a failing source gets a rest
+    Then short-lived finished results reduce calls and a failing source gets a rest
+    And overlapping searches each do their own work, because one request never waits on another's
     And changed credentials and other accounts never share results
 
   @torznab/batches
