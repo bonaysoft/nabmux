@@ -98,3 +98,17 @@ test('[spec: telegram/year] Telegram is searched by title only', () => {
   const { title } = splitYear('庆余年 2024')
   expect(channelQueries(title, new Set(['quark']))).toEqual(['庆余年 quark'])
 })
+
+test('[spec: telegram/source-page] name the public post only when the page identifies it', () => {
+  const body = '<div class="tgme_widget_message_text">庆余年<br>https://pan.quark.cn/s/abcdefgh</div>'
+  const page = (post?: string) =>
+    parseChannel(
+      `<div class="tgme_widget_message"${post === undefined ? '' : ` data-post="${post}"`}>${body}</div>`,
+      '庆余年',
+    )
+  expect(page('series_hub/4521')).toMatchObject([{ details: 'https://t.me/series_hub/4521' }])
+  for (const post of [undefined, '', 'series_hub', '../evil/1', 'series_hub/12a']) {
+    expect(page(post)[0].details).toBeUndefined()
+  }
+  expect(page(undefined)).toMatchObject([{ id: 'quark:abcdefgh' }])
+})

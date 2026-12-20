@@ -55,11 +55,22 @@ export function categories(platform: string) {
 
 export async function capabilities(c: C) {
   const { instances } = await enabled(c)
-  const audio = instances.some((row) => !telegram(row.platform) && !row.platform.startsWith('bt:'))
   const served = (['torrent', 'http', 'cloudshare'] as const).filter(
     (protocol) => allows(c, protocol) && instances.some((row) => serves(row.platform, protocol)),
   )
-  const codes = new Map(instances.flatMap((row) => categories(row.platform)).map(({ code, cat }) => [code, cat]))
+  return describe(
+    instances.map((row) => ({ platform: row.platform, categories: categories(row.platform) })),
+    served,
+  )
+}
+
+// [spec: torznab/standard-capabilities]
+export function describe(
+  sources: { platform: string; categories: { code: number; cat: string }[] }[],
+  served: Protocol[],
+) {
+  const audio = sources.some(({ platform }) => !telegram(platform) && !platform.startsWith('bt:'))
+  const codes = new Map(sources.flatMap((source) => source.categories).map(({ code, cat }) => [code, cat]))
   const category = groups.flatMap((name, i) => {
     const id = (i + 1) * 1000
     const entries = [...codes].filter(([code]) => code >= id && code < id + 1000)
@@ -76,19 +87,21 @@ export async function capabilities(c: C) {
     ]
   })
   const has = (id: number) => category.some((v) => v['@_id'] === id)
-  const album = instances.some(
-    (row) => row.platform.startsWith('bt:') && categories(row.platform).some(({ code }) => musicCategory(code)),
+  const album = sources.some(
+    ({ platform, categories }) => platform.startsWith('bt:') && categories.some(({ code }) => musicCategory(code)),
   )
   const ebook = codes.has(7000) || codes.has(7020)
+  const audiobook = codes.has(3030)
   const kinds = [
     has(2000) && 'movie',
     has(5000) && 'tv',
     (audio || album) && 'song',
     album && 'album',
     ebook && 'ebook',
-    codes.has(3030) && 'audiobook',
+    audiobook && 'audiobook',
   ].filter(Boolean)
   const drive = served.includes('cloudshare') ? ',provider' : ''
+  const quality = audio ? ',quality' : ''
   const mode = (available: boolean, extra = '') =>
     available
       ? { '@_available': 'yes', '@_supportedParams': 'q,source,indexer,cat,limit,offset' + extra }
@@ -103,9 +116,9 @@ export async function capabilities(c: C) {
     },
     limits: { '@_max': 300, '@_default': 100 },
     searching: {
-      search: mode(!!instances.length, (audio ? ',quality' : '') + drive),
-      'book-search': mode(ebook),
-      'music-search': mode(audio || album, ',artist,album,track,quality'),
+      search: mode(!!sources.length, quality + drive),
+      'book-search': mode(ebook || audiobook),
+      'music-search': mode(audio || album, ',artist,album,track' + quality),
       'movie-search': mode(has(2000), drive),
       'tv-search': mode(has(5000), ',season,ep' + drive),
     },

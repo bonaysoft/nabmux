@@ -74,3 +74,18 @@ Feature: Search enabled indexers from one client endpoint
     When clients repeat searches during its cooldown
     Then no upstream request reaches it and other sources still answer
     And after cooldown only one search probes recovery, backing off longer on failure and restoring service on success including no matches
+
+  @torznab/standard-capabilities
+  Scenario: A client reading only standard capabilities reaches the same conclusion
+    Given any combination of enabled film, series, recording, music tracker, ebook, audiobook and Telegram sources
+    When a client reads the standard search modes and categories instead of the routing kinds
+    Then movie and series searches are available exactly when movies and series are routed
+    And music search is available exactly when songs or albums are routed, offering quality only for recordings
+    And book search is available exactly when ebooks or audiobooks are routed, with the Audiobook category listed only for audiobooks
+    And a book search in the Audiobook category reaches audiobook sources, while a book search without categories still asks for ebooks only
+
+  @torznab/standard-feed
+  Scenario: A standard client can grab every torrent result
+    Given a Telegram post that shares a magnet
+    When a client that downloads from the enclosure searches
+    Then the magnet result carries the magnet as its enclosure, as tracker results carry their torrent

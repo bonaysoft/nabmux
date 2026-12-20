@@ -103,7 +103,7 @@ The item title and publication date come from Telegram. Share attributes include
 
 In **Clients**, create a dedicated key and select **Cloud shares** only for applications that understand share pages. Existing keys and default new keys allow torrents and HTTP audio. To change a client's selection, issue a new key and revoke its previous one.
 
-Use the same Torznab address and search modes. For a share, read `link`, `guid` and the Torznab attributes `protocol=cloudshare`, `provider` (quark, 115, aliyundrive, baidu, 123pan, tianyi, mobile, uc, xunlei, pikpak or guangya) and optional `passcode`. These attributes extend the feed. There is no torrent enclosure. Keep access codes out of logs. The client checks file selection and transfer permissions again at import time. Magnets carry `protocol=torrent` and `magneturl`. Use the GUID to merge repeated results across batches.
+Use the same Torznab address and search modes. For a share, read `link`, `guid` and the Torznab attributes `protocol=cloudshare`, `provider` (quark, 115, aliyundrive, baidu, 123pan, tianyi, mobile, uc, xunlei, pikpak or guangya) and optional `passcode`. These attributes extend the feed. There is no torrent enclosure. Keep access codes out of logs. The client checks file selection and transfer permissions again at import time. Magnets carry `protocol=torrent`, `magneturl` and the magnet as their enclosure. Both name the Telegram post they came from in `comments` when the channel page identifies it. Use the GUID to merge repeated results across batches.
 
 ## Torznab API
 
@@ -117,7 +117,7 @@ curl -fsS -G -H "Authorization: Bearer $NABMUX_KEY" "$NABMUX_URL/api" \
 
 Clients can also send `apikey` in the query string. Redact it from logs. Never forward a client key to a download URL.
 
-- Use `t=music`, `t=movie`, or `t=tvsearch` for a specific media type. TV searches accept `season` and `ep`. Music searches accept `source` and `quality`.
+- Use `t=music`, `t=movie`, `t=tvsearch` or `t=book` for a specific media type. TV searches accept `season` and `ep`. Music searches accept `source`, and `quality` when recording catalogues are enabled. Book searches return ebooks, or audiobooks with `cat=3030`. The standard search modes and categories in capabilities agree with the routing `kinds`.
 - With `<routing version="1" .../>` in capabilities, use `t=music&artist=Radiohead&album=OK+Computer` for whole releases on music trackers or `t=music&artist=Radiohead&track=Airbag` for recordings. Use `t=book` for ebooks and `t=search&cat=3030` for audiobooks.
 - For automatic selection start at `batch=0` and follow `X-Next-Batch` only while more results are needed. The routing element lists enabled release kinds in `kinds`, indicates recording catalogues with `direct="yes"`, and names the served protocols in `protocols`. Each batch searches at most three peers. Track searches start with recording catalogues. Subsequent batches search specialist private trackers, general private trackers and finally public trackers. Creation order breaks ties. Batched searches reuse results for 15 seconds within a Worker isolate. After two consecutive failures all searches skip that source for 30 seconds. One request tests recovery when due. Repeated failures double the wait up to 30 minutes. Omit `batch` for a fresh search. Unbatched track queries only contact recording catalogues.
 - Filter by `indexer` or comma-separated `cat` IDs. Pagination uses `offset` and `limit` (100 by default, up to 300). Results alternate between sources while preserving each source's order.
