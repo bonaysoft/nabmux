@@ -99,3 +99,25 @@ test('[spec: telegram/metadata] Tianyi reports the public name and expiration, n
     files: 1,
   })
 })
+
+test('[spec: telegram/metadata] Tianyi totals the files of a folder share, including one level of subfolders', async () => {
+  const movie = { id: '1', name: '封神第一部.mkv', size: 30064771072 }
+  const nfo = { id: '2', name: '封神第一部.nfo', size: 2048 }
+  const expireTime = Date.parse('2099-01-01T00:00:00Z')
+  const base = { ...shared, expireTime, fileName: '封神第一部：朝歌风云 (2023) 4K' }
+  responses(base, { res_code: 0, expireTime, fileListAO: { count: 2, fileList: [movie, nfo], folderList: [] } })
+  expect(await tianyiListing('example', '', signal)).toMatchObject({ size: 30064773120, files: 2 })
+
+  const fetch = responses(
+    base,
+    { res_code: 0, expireTime, fileListAO: { count: 1, folderList: [{ id: '900', name: 'dir' }] } },
+    { res_code: 0, expireTime, fileListAO: { count: 2, fileList: [movie, nfo] } },
+  )
+  expect(await tianyiListing('example', '', signal)).toMatchObject({ size: 30064773120, files: 2 })
+  const nested = new URL(fetch.mock.calls[2][0])
+  expect(nested.searchParams.get('fileId')).toBe('900')
+  expect(nested.searchParams.get('pageSize')).toBe('100')
+
+  responses(base, { res_code: 0, expireTime, fileListAO: { count: 150, fileList: [movie] } })
+  expect(await tianyiListing('example', '', signal)).toMatchObject({ shareKind: 'folder', size: undefined })
+})

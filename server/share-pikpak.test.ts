@@ -39,6 +39,7 @@ async function inspect(kind: string, count: string, size: string, expiresAt: str
 test('[spec: telegram/metadata] PikPak distinguishes a single shared file from a folder or an incomplete collection', async () => {
   expect(await inspect('drive#file', '1', '2395702261', '-1')).toEqual({
     shareName: 'Public title',
+    fileName: 'File.mp4',
     shareKind: 'file',
     files: 1,
     size: 2395702261,
@@ -46,15 +47,20 @@ test('[spec: telegram/metadata] PikPak distinguishes a single shared file from a
   expect(await inspect('drive#folder', '1', '0', '-1')).toEqual({ shareName: 'Public title', shareKind: 'folder' })
   expect(await inspect('drive#file', '3', '50', '-1', 'more')).toEqual({
     shareName: 'Public title',
+    fileName: 'File.mp4',
     shareKind: 'collection',
   })
-  expect(await inspect('drive#file', '1', '50', '-1', 'more')).toEqual({ shareName: 'Public title' })
+  expect(await inspect('drive#file', '1', '50', '-1', 'more')).toEqual({
+    shareName: 'Public title',
+    fileName: 'File.mp4',
+  })
 })
 
 test('[spec: telegram/metadata] PikPak rejects stale expiration dates and omits unsafe byte counts', async () => {
   expect(await inspect('drive#file', '1', '12', '2020-01-01T00:00:00Z')).toBe(false)
   expect(await inspect('drive#file', '1', '9007199254740992', '2099-01-01T00:00:00Z')).toEqual({
     shareName: 'Public title',
+    fileName: 'File.mp4',
     shareKind: 'file',
     files: 1,
     expiresAt: '2099-01-01T00:00:00.000Z',

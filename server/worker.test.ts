@@ -10,6 +10,7 @@ import { type C, digest, open, seal } from './auth'
 import { musicFetch } from './network'
 import { MusicResourceUnavailableError } from './providers'
 import * as shareCheck from './share-check'
+import { withQuality } from './share-details'
 import app from './worker'
 
 vi.mock('../artifacts/rules.json', async (original) => {
@@ -2094,9 +2095,9 @@ test('[spec: torznab/recovery] one probe across concurrent clients, increasing d
 const quarkShare = 'https://pan.quark.cn/s/abcdef012345'
 const movieTitle = '流浪地球2'
 const magnetLink = `magnet:?xt=urn:btih:${hash}`
-function telegramPage(channel: string, title: string) {
+function telegramPage(channel: string, title: string, quality = ' 2160p HDR') {
   const post = `<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="${channel}/123">
-    <div class="tgme_widget_message_text"><b>${title} 2160p HDR</b><br/>
+    <div class="tgme_widget_message_text"><b>${title}${quality}</b><br/>
     <a href="${quarkShare}">夸克</a> 提取码：a2B3<br/>
     <a href="https://www.alipan.com/s/AbC1234DefG">阿里云盘</a><br/>
     <a href="${magnetLink}">${magnetLink}</a></div>
@@ -2111,7 +2112,7 @@ function telegramPage(channel: string, title: string) {
 type ShareReplies = {
   channel?: (channel: string, query: string | null) => Response
   quarkToken?: () => Response
-  quarkList?: () => Response
+  quarkList?: (url: URL) => Response
   aliyunList?: () => Response
 }
 function telegramUpstream(replies: ShareReplies = {}) {
@@ -2124,7 +2125,7 @@ function telegramUpstream(replies: ShareReplies = {}) {
     }
     if (url.origin === 'https://drive-pc.quark.cn' && url.pathname.endsWith('/sharepage/detail')) {
       expect(url.searchParams.get('stoken')).toBe('ok')
-      return replies.quarkList?.() ?? Response.json({ status: 200, code: 0, data: { list: [{ fid: 'abc' }] } })
+      return replies.quarkList?.(url) ?? Response.json({ status: 200, code: 0, data: { list: [{ fid: 'abc' }] } })
     }
     if (url.origin === 'https://api.aliyundrive.com') {
       if (url.pathname === '/v2/share_link/get_share_token') return Response.json({ share_token: 'ok' })
@@ -2298,11 +2299,16 @@ test('[spec: torznab/protocols] declare served protocols and filter a search by 
     expect(httpXml).toContain('QQ Song')
     expect(httpXml).toContain('name="protocol" value="http"')
     expect(httpXml).not.toMatch(/magnet:|cloudshare|pan\.quark/)
-    expect(await (await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare`, undefined, torrentKey)).text())
-      .not.toContain('<item>')
+    expect(
+      await (await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare`, undefined, torrentKey)).text(),
+    ).not.toContain('<item>')
     const ids = (xml: string) => [...xml.matchAll(/<guid[^>]*>([^<]+)<\/guid>/g)].map((m) => m[1]).sort()
-    const first = await (await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare&batch=0`, undefined, allKey)).text()
-    const second = await (await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare&batch=0`, undefined, allKey)).text()
+    const first = await (
+      await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare&batch=0`, undefined, allKey)
+    ).text()
+    const second = await (
+      await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare&batch=0`, undefined, allKey)
+    ).text()
     expect(ids(first).length).toBeGreaterThan(0)
     expect(ids(first)).toEqual(ids(second))
     expect((await call(`/api?t=movie&q=${movieTitle}&protocol=bogus`, undefined, allKey)).status).toBe(400)
@@ -2424,6 +2430,57 @@ test('[spec: telegram/metadata] report verified totals in both feeds and drop st
   }
 })
 
+test('[spec: telegram/quality] name a share by the quality of its largest video file', async () => {
+  const { cookie } = await fresh()
+  const id = await saveChannel(cookie)
+  const key = await clientKey(cookie, ['cloudshare'])
+  const title = '挽救计划 Project Hail Mary (2026)'
+  const folder = [{ fid: 'e', file_name: 'Project.Hail.Mary.2026.1080p.BluRay.x264.mkv', dir: false, size: 9000000000 }]
+  let list: { fid: string; file_name: string; dir: boolean; size: number }[] = [
+    { fid: 'a', file_name: 'sample.mkv', dir: false, size: 1024 },
+    { fid: 'b', file_name: 'Project.Hail.Mary.2026.2160p.WEB-DL.DV.H265.mkv', dir: false, size: 5000000000 },
+    { fid: 'c', file_name: 'Project.Hail.Mary.2026.zh.srt', dir: false, size: 2048 },
+  ]
+  const upstream = telegramUpstream({
+    channel: (name: string) => telegramPage(name, title, ''),
+    quarkList: (url) => {
+      const inner = url.searchParams.get('pdir_fid') !== '0'
+      const page = inner ? folder : list
+      return Response.json({
+        status: 200,
+        code: 0,
+        metadata: { _total: page.length },
+        data: { share: { status: 1 }, list: page },
+      })
+    },
+  })
+  const search = async () => {
+    const response = await call(`/api?t=movie&q=Project%20Hail%20Mary&indexer=${id}&batch=0`, undefined, key)
+    expect(response.status).toBe(200)
+    return ((await response.text()).match(/<item>.*?<\/item>/gs) ?? []).find((item) => item.includes(quarkShare))
+  }
+  try {
+    const named = await search()
+    expect(named).toContain(`<title>${title} 2160p WEB-DL DV H265</title>`)
+    expect(named).toContain('name="filename" value="Project.Hail.Mary.2026.2160p.WEB-DL.DV.H265.mkv"')
+    list = [{ fid: 'f', file_name: '挽救计划', dir: true, size: 0 }]
+    expect(await search()).toContain(`<title>${title} 1080p BluRay x264</title>`)
+    list = [{ fid: 'd', file_name: '挽救计划.mkv', dir: false, size: 5000000000 }]
+    const plain = await call(`/admin/search?q=Project%20Hail%20Mary&indexer=${id}`, undefined, '', cookie)
+    expect(await plain.json()).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ title, fileName: '挽救计划.mkv' })]),
+    })
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: telegram/quality] keep the quality a Telegram title already gives', () => {
+  expect(withQuality('Movie 2160p HDR', 'Movie.1080p.WEB-DL.x264.mkv')).toBe('Movie 2160p HDR WEB-DL x264')
+  expect(withQuality('Movie', undefined, 'Movie 4K REMUX')).toBe('Movie 4K REMUX')
+  expect(withQuality('Movie', 'Movie.mkv')).toBe('Movie')
+})
+
 test('[spec: telegram/drives] carry each verified provider and passcode from Telegram to Torznab', async () => {
   const { cookie } = await fresh()
   const drives = [
@@ -2475,6 +2532,57 @@ test('[spec: telegram/drives] carry each verified provider and passcode from Tel
     expect(await search()).toEqual([])
     const consoleResults = await call(`/admin/search?q=${movieTitle}&indexer=${id}`, undefined, '', cookie)
     expect(await consoleResults.json()).toMatchObject({ items: [] })
+  } finally {
+    check.mockRestore()
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: telegram/providers] verify and search only the drives a client wants', async () => {
+  const { cookie } = await fresh()
+  const asked: (string | null)[] = []
+  const upstream = telegramUpstream({
+    channel: (_channel, q) => {
+      asked.push(q)
+      return new Response(`<section class="tgme_channel_history"><div class="tgme_widget_message_text">
+      ${movieTitle} 2160p<br/><a href="https://pan.quark.cn/s/AbC1234DefG">q</a><br/>
+      <a href="https://pan.xunlei.com/s/AbC1234DefG">x</a><br/>
+      <a href="https://115.com/s/AbC1234DefG">115</a><br/>
+      <a href="${magnetLink}">m</a></div></section>`)
+    },
+  })
+  const check = vi.spyOn(shareCheck, 'confirmed').mockResolvedValue({ verifiedAt: new Date().toISOString() })
+  try {
+    const id = await saveChannel(cookie)
+    const key = await clientKey(cookie, ['cloudshare', 'torrent'])
+    const search = async (extra = '') => {
+      asked.length = 0
+      check.mockClear()
+      const response = await call(`/api?t=movie&q=${movieTitle}&indexer=${id}${extra}`, undefined, key)
+      expect(response.status).toBe(200)
+      return (await response.text()).match(/<item>.*?<\/item>/gs) ?? []
+    }
+    const providers = (items: string[]) =>
+      items.flatMap((item) => /name="provider" value="([^"]+)"/.exec(item)?.[1] ?? [])
+    expect(await (await call('/api?t=caps', undefined, key)).text()).toMatch(
+      /<movie-search[^>]*supportedParams="[^"]*provider/,
+    )
+    const all = await search()
+    expect(providers(all).sort()).toEqual(['115', 'quark', 'xunlei'])
+    expect(asked).toEqual([movieTitle])
+    expect(check).toHaveBeenCalledTimes(3)
+    const quark = await search('&provider=quark,nonsense')
+    expect(providers(quark)).toEqual(['quark'])
+    expect(quark.some((item) => item.includes('magnet:'))).toBe(true)
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(check.mock.calls[0][0]).toMatchObject({ provider: 'quark' })
+    expect(asked).toEqual([`${movieTitle} quark`])
+    expect(providers(await search('&provider=nonsense')).sort()).toEqual(['115', 'quark', 'xunlei'])
+    expect(providers(await search('&provider='))).toHaveLength(3)
+    expect(providers(await search('&provider=xunlei,115')).sort()).toEqual(['115', 'xunlei'])
+    expect(asked).toEqual([movieTitle, `${movieTitle} xunlei`])
+    expect(providers(await search('&provider=quark,xunlei,baidu,aliyundrive')).sort()).toEqual(['quark', 'xunlei'])
+    expect(asked).toEqual([movieTitle])
   } finally {
     check.mockRestore()
     upstream.mockRestore()

@@ -65,6 +65,24 @@ Feature: Search public Telegram channels from NabMux
     And invalid codes, expired or blocked shares, unknown responses and lookalike domains are excluded
     And the original five providers and magnets keep their existing behavior
 
+  @telegram/providers
+  Scenario: Search only the drives a client wants
+    Given a client sends a comma-separated provider list with a cloud share search
+    When NabMux searches public channels
+    Then only shares on those drives are verified and returned, and unknown names are ignored
+    And each channel is asked for the title plus a keyword of a wanted drive, while posts still match on the title alone
+    And a drive without a reliable keyword, or more than three searches, falls back to the plain title search
+    And torrents and magnets, and a search without the list, keep their existing behavior
+    And capabilities list provider among the supported parameters
+
+  @telegram/year
+  Scenario: A year in the search
+    Given a client searches for "<title> <year>"
+    When NabMux searches public channels
+    Then each channel is asked for the title alone
+    And a post matches when it carries that year in any brackets or punctuation, or carries no year at all
+    And a post that carries only a different year is excluded
+
   @telegram/metadata
   Scenario: Report only verified share metadata
     Given readable cloud shares with full, partial or unavailable metadata
@@ -74,6 +92,15 @@ Feature: Search public Telegram channels from NabMux
     And a fresh verification time is included on every search without mutating cached candidates
     And unknown totals and incomplete page sizes are omitted, including for folders
     And torrents and magnets are unchanged
+
+  @telegram/quality
+  Scenario: Name a share's quality from its files
+    Given a readable cloud share whose Telegram title gives no resolution, source, HDR or codec
+    And its listing holds a video file whose name gives them
+    When a client searches through Torznab or the console
+    Then the result's title gains the quality the largest video file names, after the Telegram title
+    And the result reports that file's name
+    And quality the Telegram title already gives is kept, and a share whose files name no quality keeps its title
 
   @telegram/xunlei
   Scenario: Confirm public Xunlei shares

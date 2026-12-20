@@ -9,9 +9,10 @@ import { currentRevision, TunnelError, withExit } from './network'
 import { MusicResourceUnavailableError, type SearchTrack } from './providers'
 import { searchCache } from './search-cache'
 import { confirmed } from './share-check'
+import { withQuality } from './share-details'
 import { batchSize, musicCategory, sourceBatches } from './source-order'
 import { withRecovery } from './source-recovery'
-import { searchChannel, type TelegramResult, telegram } from './telegram'
+import { searchChannel, type TelegramResult, telegram, wantedDrives } from './telegram'
 import { categories, enabled, videoFilter } from './torznab'
 
 type Match = {
@@ -27,10 +28,11 @@ async function catalogue(
   row: Awaited<ReturnType<typeof rows>>[number],
   q: string,
   cat: number[],
+  wanted?: Set<string>,
 ): Promise<Match[]> {
   const { id: source, platform, generation } = row
   if (telegram(platform)) {
-    return (await searchChannel(platform, q)).map((track) => ({
+    return (await searchChannel(platform, q, wanted)).map((track) => ({
       source,
       platform,
       generation,
@@ -84,6 +86,7 @@ export async function matches(c: C) {
       .parse(c.req.query('cat'))
       ?.split(',')
       .map(Number) ?? []
+  const wanted = wantedDrives(c.req.query('provider'))
   const mode = c.req.query('t')
   const album = mode === 'music' && !!c.req.query('album') && !c.req.query('track')
   const group = video.group || (mode === 'book' ? 7000 : mode === 'music' ? 3000 : 0)
@@ -120,7 +123,7 @@ export async function matches(c: C) {
   const pages = await Promise.allSettled(
     active.map(async (row) => {
       const run = () =>
-        withRecovery(c, row, () => withExit(c, row.exit_name, () => catalogue(c, row, q, cat), row.revision))
+        withRecovery(c, row, () => withExit(c, row.exit_name, () => catalogue(c, row, q, cat, wanted), row.revision))
       const load = () => {
         if (!telegram(row.platform)) return run()
         const slot = nextSlot++ % slots.length
@@ -148,6 +151,7 @@ export async function matches(c: C) {
         mode,
         q,
         cat,
+        wanted && [...wanted].sort(),
         ...['season', 'ep', 'artist', 'album', 'track'].map((k) => c.req.query(k)),
       ])
       return cached(source, query, load)
@@ -162,6 +166,7 @@ export async function matches(c: C) {
           const delivery = track.delivery === 'magnet' ? 'torrent' : 'cloudshare'
           if ((protocol && delivery !== protocol) || !allows(c, delivery) || !accepts(cat, track.category[0]))
             return false
+          if (wanted && 'provider' in track && !wanted.has(track.provider)) return false
           return video.matches(track.title)
         }
         if ('category' in track && musicTracker) return track.category.some(musicCategory)
@@ -237,7 +242,10 @@ export async function matches(c: C) {
       if (!('delivery' in track)) return [hit]
       if (seen.has(track.id)) return []
       seen.add(track.id)
-      if (track.delivery === 'cloudshare' && typeof info === 'object') return [{ ...hit, track: { ...track, ...info } }]
+      if (track.delivery === 'cloudshare' && typeof info === 'object') {
+        const title = withQuality(track.title, info.fileName, info.shareName)
+        return [{ ...hit, track: { ...track, ...info, title } }]
+      }
       return [hit]
     }),
     failed,

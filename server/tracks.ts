@@ -301,6 +301,7 @@ export async function index(c: C) {
                     provider: v.provider,
                     passcode: v.passcode,
                     sharename: v.shareName,
+                    filename: v.fileName,
                     size: v.size,
                     files: v.files,
                     sharekind: v.shareKind,

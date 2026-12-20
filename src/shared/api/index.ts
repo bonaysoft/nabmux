@@ -160,6 +160,7 @@ const track = z.union([
     provider: z.string(),
     passcode: z.string().optional(),
     shareName: z.string().trim().optional(),
+    fileName: z.string().trim().optional(),
     shareKind: z.enum(['file', 'folder', 'collection']).optional(),
     files: z.int().nonnegative().optional(),
     expiresAt: z.iso.datetime().optional(),
