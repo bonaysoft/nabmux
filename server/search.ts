@@ -10,7 +10,7 @@ import { MusicResourceUnavailableError, type SearchTrack } from './providers'
 import { searchCache } from './search-cache'
 import { confirmed } from './share-check'
 import { withQuality } from './share-details'
-import { batchSize, musicCategory, sourceBatches } from './source-order'
+import { batchSize, bookCategory, musicCategory, sourceBatches } from './source-order'
 import { withRecovery } from './source-recovery'
 import { searchChannel, type TelegramResult, telegram, wantedDrives } from './telegram'
 import { categories, enabled, videoFilter } from './torznab'
@@ -92,9 +92,10 @@ export async function matches(c: C) {
   const group = video.group || (mode === 'book' ? 7000 : mode === 'music' ? 3000 : 0)
   const cat = group
     ? requested.length
-      ? requested.filter((id) => Math.floor(id / 1000) * 1000 === group)
+      ? requested.filter((id) => Math.floor(id / 1000) * 1000 === group || (mode === 'book' && id === 3030))
       : [group]
     : requested
+  const ebooks = cat.some((id) => id !== 3030)
   const batch = z.coerce.number().int().min(0).max(10000).optional().parse(c.req.query('batch'))
   const musicTracker = album || (mode === 'music' && batch !== undefined && !!c.req.query('track'))
   const eligible = instances.filter((r) => {
@@ -106,9 +107,7 @@ export async function matches(c: C) {
       !cat.length ||
       categories(r.platform).some(
         ({ code }) =>
-          accepts(cat, code) &&
-          (!musicTracker || musicCategory(code)) &&
-          (mode !== 'book' || code === 7000 || code === 7020),
+          accepts(cat, code) && (!musicTracker || musicCategory(code)) && (mode !== 'book' || bookCategory(code)),
       )
     )
   })
@@ -170,7 +169,8 @@ export async function matches(c: C) {
           return video.matches(track.title)
         }
         if ('category' in track && musicTracker) return track.category.some(musicCategory)
-        if ('category' in track && mode === 'book') return track.category.some((code) => code === 7000 || code === 7020)
+        if ('category' in track && mode === 'book')
+          return track.category.some((code) => (code === 3030 ? cat.includes(3030) : bookCategory(code) && ebooks))
         return video.matches(track.title)
       })
     if (!telegram(active[i].platform) && !active[i].platform.startsWith('bt:'))

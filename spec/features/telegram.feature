@@ -108,3 +108,10 @@ Feature: Search public Telegram channels from NabMux
     Then a readable active listing with a file or folder identifier is returned with its metadata
     And verification uses HTTP through the configured exit without a browser
     And incorrect codes, challenges, expired, blocked or empty shares do not qualify
+
+  @telegram/source-page
+  Scenario: Open the post a result came from
+    Given a public channel post that links a cloud share or a magnet
+    When a client searches through Torznab or the console
+    Then each result names the public post as its source page, the same way tracker results name their details page
+    And a result whose post cannot be identified names no source page

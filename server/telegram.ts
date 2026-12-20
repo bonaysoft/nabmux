@@ -34,7 +34,7 @@ type Resource = { id: string; url: string } & (
   | (ShareDetails & { delivery: 'cloudshare'; provider: string; passcode?: string; verifiedAt?: string })
   | { delivery: 'magnet' }
 )
-export type TelegramResult = Resource & { title: string; published?: string; category: number[] }
+export type TelegramResult = Resource & { title: string; published?: string; category: number[]; details?: string }
 function resource(raw: string, context: string): Resource | undefined {
   const uri = magnet(raw)
   if (uri) return { delivery: 'magnet', id: uri.split('&')[0].toLowerCase(), url: uri }
@@ -129,6 +129,9 @@ export function parseChannel(html: string, q?: string) {
   messages.each((_, node) => {
     const message = $(node)
     const date = message.closest('.tgme_widget_message_wrap, .tgme_widget_message').find('time').attr('datetime')
+    // [spec: telegram/source-page]
+    const post = message.closest('.tgme_widget_message').attr('data-post')
+    const details = post && /^[a-z][a-z0-9_]{4,31}\/\d{1,12}$/i.test(post) ? 'https://t.me/' + post : undefined
     const published = date && Number.isFinite(Date.parse(date)) ? new Date(date).toUTCString() : undefined
     message.find('br').replaceWith('\n')
     message.find('a').each((_, a) => {
@@ -174,7 +177,7 @@ export function parseChannel(html: string, q?: string) {
         const next = lines[index + 1] ?? ''
         const context = !links[i + 1] && !/https?:|magnet:/i.test(next) ? after + ' ' + next : after
         const link = resource(match[0], context.slice(0, 80))
-        if (link) items.push({ ...link, title: name, published, category: [tv ? 5000 : 2000] })
+        if (link) items.push({ ...link, title: name, published, details, category: [tv ? 5000 : 2000] })
       }
     }
   })

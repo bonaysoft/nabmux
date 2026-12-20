@@ -287,9 +287,12 @@ export async function index(c: C) {
             title: v.title,
             guid: { '@_isPermaLink': 'false', '#text': v.id },
             link: v.url,
+            comments: v.details,
             size: share ? v.size : undefined,
             category: v.category,
             pubDate: v.published,
+            // [spec: torznab/standard-feed]
+            enclosure: share ? undefined : { '@_url': v.url, '@_type': 'application/x-bittorrent' },
             'torznab:attr': [
               attribute('protocol', share ? 'cloudshare' : 'torrent'),
               attribute('delivery', v.delivery),

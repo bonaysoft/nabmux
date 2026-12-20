@@ -1970,6 +1970,31 @@ test('[spec: torznab/intent] ask only trackers or recording providers compatible
   }
 })
 
+test('[spec: torznab/standard-capabilities] a book search reaches audiobooks only in the Audiobook category', async () => {
+  const { cookie, key, upstream, save } = await trackers()
+  try {
+    await save(archive)
+    await add(cookie)
+    upstream.mockImplementation(archiveAndBooks)
+    await save('bt:Jackett:0:ebookbay')
+    const contacted = async (query: string) => {
+      upstream.mockClear()
+      provider.qq.mockClear()
+      expect((await call('/api?t=' + query, undefined, key)).status, query).toBe(200)
+      expect(provider.qq, query).not.toHaveBeenCalled()
+      return upstream.mock.calls.map(([url]) => new URL(String(url)).hostname).sort()
+    }
+    const caps = await (await call('/api?t=caps', undefined, key)).text()
+    expect(caps).toMatch(/<book-search available="yes"/)
+    expect(caps).toMatch(/<subcat id="3030"/)
+    expect(await contacted('book&q=Story&cat=3030')).toEqual(['ebb.la'])
+    expect(await contacted('book&q=Story')).toEqual(['archive.org', 'ebb.la'])
+    expect(await contacted('book&q=Story&cat=7020')).toEqual(['ebb.la'])
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
 test('[spec: torznab/batches] a continuation contacts only remaining compatible instances', async () => {
   const { cookie, key, save, upstream } = await trackers()
   try {
@@ -2110,7 +2135,7 @@ function telegramPage(channel: string, title: string, quality = ' 2160p HDR') {
   )
 }
 type ShareReplies = {
-  channel?: (channel: string, query: string | null) => Response
+  channel?: (channel: string, query: string | null) => Response | Promise<Response>
   quarkToken?: () => Response
   quarkList?: (url: URL) => Response
   aliyunList?: () => Response
@@ -2349,6 +2374,58 @@ test('[spec: telegram/videos] one post delivers distinct shares and a magnet in 
     })
   } finally {
     upstream.mockRestore()
+  }
+})
+
+test('[spec: torznab/standard-feed] a Telegram magnet carries the magnet as its enclosure', async () => {
+  const { cookie } = await fresh()
+  await saveChannel(cookie)
+  const key = await clientKey(cookie, ['cloudshare', 'torrent'])
+  const upstream = telegramUpstream()
+  try {
+    const items =
+      (await (await call(`/api?t=movie&q=${movieTitle}`, undefined, key)).text()).match(/<item>.*?<\/item>/gs) ?? []
+    const magnet = items.find((item) => item.includes('name="protocol" value="torrent"'))
+    expect(magnet).toContain(`<enclosure url="${magnetLink}" type="application/x-bittorrent"`)
+    expect(magnet).toContain(`name="magneturl" value="${magnetLink}"`)
+    for (const share of items.filter((item) => item.includes('value="cloudshare"')))
+      expect(share).not.toContain('<enclosure')
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: telegram/source-page] shares and magnets name their public post', async () => {
+  const { cookie } = await fresh()
+  await saveChannel(cookie)
+  const key = await clientKey(cookie, ['cloudshare', 'torrent'])
+  const upstream = telegramUpstream()
+  try {
+    const feed = await (await call(`/api?t=movie&q=${movieTitle}`, undefined, key)).text()
+    const items = feed.match(/<item>.*?<\/item>/gs) ?? []
+    expect(items).toHaveLength(3)
+    for (const item of items) expect(item).toContain('<comments>https://t.me/movies/123</comments>')
+    const quark = items.find((item) => item.includes(quarkShare))
+    expect(quark).toContain(`<link>${quarkShare}</link>`)
+    expect(quark).not.toContain('<enclosure')
+    expect(quark).toContain('name="provider" value="quark"')
+    expect(quark).toContain('name="passcode" value="a2B3"')
+  } finally {
+    upstream.mockRestore()
+  }
+  const unnamed = await saveChannel(cookie, 'unnamed')
+  const anonymous = telegramUpstream({
+    channel: async (channel, q) =>
+      new Response(
+        (await telegramPage(channel, q === movieTitle ? movieTitle : '').text()).replace(/ data-post="[^"]*"/, ''),
+      ),
+  })
+  try {
+    const feed = await (await call(`/api?t=movie&q=${movieTitle}&indexer=${unnamed}`, undefined, key)).text()
+    expect(feed).toContain('<item>')
+    expect(feed).not.toContain('<comments>')
+  } finally {
+    anonymous.mockRestore()
   }
 })
 

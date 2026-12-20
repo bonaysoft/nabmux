@@ -3,6 +3,10 @@ export function musicCategory(code: number) {
   return [3000, 3010, 3040, 3050, 3060].includes(code)
 }
 
+export function bookCategory(code: number) {
+  return code === 7000 || code === 7020 || code === 3030
+}
+
 export const batchSize = 3
 
 function family(code: number) {
