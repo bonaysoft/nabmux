@@ -29,6 +29,7 @@ const searches: Record<Kind, string[]> = {
 const described = ['title', 'year', 'season', 'episode', 'artist', 'album', 'track', 'author']
 const identifiers = ['imdbId', 'tmdbId', 'tvdbId', 'musicbrainzReleaseGroupId', 'musicbrainzRecordingId', 'isbn']
 const media = [2000, 5000, 3000, 7000]
+const aliasLimit = 3
 const shareKinds: Kind[] = ['movie', 'tv']
 
 export const anynab = new Hono<Env>()
@@ -86,7 +87,15 @@ function search(c: C) {
   const listed = new Set(kind ? searches[kind] : ['q'])
   const read = (key: string) => (listed.has(key) ? text(c, key) : undefined)
   const q = read('q')
-  const [title, artist, album, track, author] = ['title', 'artist', 'album', 'track', 'author'].map(read)
+  const [artist, author] = ['artist', 'author'].map(read)
+  const names = (key: string) => {
+    if (!listed.has(key)) return []
+    const given = (c.req.queries(key) ?? []).map((value) => z.string().trim().max(160).parse(value)).filter(Boolean)
+    return given
+      .filter((name, i) => given.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === i)
+      .slice(0, aliasLimit)
+  }
+  const [titles, albums, tracks] = ['title', 'album', 'track'].map(names)
   const year = listed.has('year') ? number(c, 'year', 4) : undefined
   const season = listed.has('season') ? number(c, 'season', 4) : undefined
   const ep = listed.has('episode') ? number(c, 'episode', 4) : undefined
@@ -101,18 +110,41 @@ function search(c: C) {
   const providers = list('provider')
   const allowed = allProtocols(c).filter((protocol) => !requested || requested.includes(protocol))
   const base = { cat: [] as number[], wholeAlbums: false, protocols: allowed, providers }
-  const named = title ?? q
+  const [title = q, ...otherTitles] = titles
+  const [album, ...otherAlbums] = albums
+  const [track, ...otherTracks] = tracks
   const query: Query =
     kind === 'movie'
-      ? { ...base, mode: 'movie', q: words(named), year }
+      ? { ...base, mode: 'movie', q: words(title), year, aliases: otherTitles.map((name) => ({ q: name })) }
       : kind === 'tv'
-        ? { ...base, mode: 'tvsearch', q: words(named), season, ep }
+        ? { ...base, mode: 'tvsearch', q: words(title), season, ep, aliases: otherTitles.map((name) => ({ q: name })) }
         : kind === 'album'
-          ? { ...base, mode: 'music', q: words(artist, album) || words(q), artist, album, wholeAlbums: true }
+          ? {
+              ...base,
+              mode: 'music',
+              q: words(artist, album) || words(q),
+              artist,
+              album,
+              wholeAlbums: true,
+              aliases: otherAlbums.map((name) => ({ q: words(artist, name), album: name })),
+            }
           : kind === 'song'
-            ? { ...base, mode: 'music', q: words(artist, track) || words(q), artist, track }
+            ? {
+                ...base,
+                mode: 'music',
+                q: words(artist, track) || words(q),
+                artist,
+                track,
+                aliases: otherTracks.map((name) => ({ q: words(artist, name), track: name })),
+              }
             : kind === 'ebook' || kind === 'audiobook'
-              ? { ...base, mode: 'book', q: words(named, author), cat: kind === 'audiobook' ? [3030] : [] }
+              ? {
+                  ...base,
+                  mode: 'book',
+                  q: words(title, author),
+                  cat: kind === 'audiobook' ? [3030] : [],
+                  aliases: otherTitles.map((name) => ({ q: words(name, author) })),
+                }
               : { ...base, mode: 'search', q: words(q), cat: media }
   return { kind, query }
 }

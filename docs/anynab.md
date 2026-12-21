@@ -82,6 +82,8 @@ The manifest depends on the key when the addon gives keys different access, as N
 
 A client sends every identifier and descriptive field it knows that the manifest lists for the kind, and the addon uses the most precise it can. The kind is part of the search because the same words name an album and a song, a film and its series, and only the client knows which it wants. An addon never guesses it from the text.
 
+A work often has several names, such as a film's original and English titles, and a source may list it under only one of them. So wherever the manifest lists `title`, `album` or `track`, a client may give it more than once, every value a name of the same work and the client's preferred name first. The addon searches with as many of the names as it can, in that order, and answers one set of releases in which each release appears once; NabMux uses the first three distinct names. `artist` and `author` name a person rather than the work, and like the other fields take one value, so an addon reads the first of a repeated one.
+
 ```json
 {
   "items": [],

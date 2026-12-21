@@ -15,6 +15,14 @@ Feature: Search every release type through Anynab
     And free text without a kind searches every media kind
     And an identifier NabMux cannot search by is ignored, and a search with nothing to search for is refused
 
+  @anynab/names
+  Scenario: A client names a work by every title it knows
+    Given a film that one source lists under its English title and another under its Chinese title
+    When a client searches with several titles of the work, its preferred first
+    Then each source is searched with each distinct title, up to three, and every release found comes back once
+    And several names of an album or a song are searched the same way, while an artist or author is taken once
+    And a channel asked for named drives makes at most three searches across all the titles, using the plain titles when the drive keywords would take more
+
   @anynab/releases
   Scenario: Every protocol in one typed answer
     Given a key that allows torrents, HTTP audio and cloud shares

@@ -25,6 +25,7 @@ export type Query = {
   wholeAlbums: boolean
   protocols: Protocol[]
   providers?: string[]
+  aliases?: Pick<Query, 'q' | 'album' | 'track'>[]
   source?: string
   indexer?: string
   batch?: number
@@ -187,14 +188,15 @@ const words = (s: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
-export function videoFilter({ mode, q, season, ep, year }: Query) {
+export function videoFilter({ mode, q, aliases = [], season, ep, year }: Query) {
   const group = mode === 'movie' ? 2000 : mode === 'tvsearch' ? 5000 : 0
-  const title = words(q)
+  const titles = [q, ...aliases.map((alias) => alias.q)].map(words)
   return {
     group,
     matches(name: string) {
       if (!group) return true
-      if (!words(name).includes(title)) return false
+      const text = words(name)
+      if (!titles.some((title) => text.includes(title))) return false
       const marker = /(?:^|[^a-z0-9])(?:s(\d{1,4})(?:[ ._-]*e(\d{1,4}))?|(\d{1,2})x(\d{1,4}))(?![a-z0-9])/i.exec(name)
       const years = name.match(/(?<!\d)(?:19|20)\d{2}(?!\d)/g)
       if (year && years && !years.includes(String(year))) return false
