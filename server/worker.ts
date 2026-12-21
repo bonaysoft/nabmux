@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
+import { anynab } from './anynab'
 import { admin, auth, client, digest, type Env, protocols, random } from './auth'
 import { directOnly } from './cardigann'
 import { lookupSite, trackerRoutes } from './cardigann/registry'
@@ -61,6 +62,8 @@ app.use('*', async (c, next) => {
     if (c.req.method !== 'GET' && c.req.header('Origin') !== new URL(c.req.url).origin) throw new HTTPException(403)
     if (path.startsWith('/admin/')) await admin(c)
   } else if (path === '/api') await client(c)
+  else if (path.startsWith('/anynab/releases') || (path === '/anynab/manifest' && c.req.header('Authorization')))
+    await client(c, false)
   await next()
 })
 const limit = bodyLimit({ maxSize: 256 * 1024 })
@@ -173,6 +176,7 @@ app.delete('/admin/cookie-syncs/:id', async (c) => {
 })
 app.route('/cookiecloud', cookieCloud)
 app.get('/api', index)
+app.route('/anynab', anynab)
 app.get('/dl/:token', download)
 app.post('/dl/:token', async (c) => {
   if (c.req.header('Origin') !== new URL(c.req.url).origin) throw new HTTPException(403)

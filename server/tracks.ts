@@ -1,7 +1,6 @@
 import { XMLBuilder } from 'fast-xml-parser'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
-import { identity } from '../shared/identity'
 import { attachment } from './attachment'
 import { type C, digest, open, seal } from './auth'
 import { deliver, directOnly, type Release, site } from './cardigann'
@@ -13,11 +12,12 @@ import { assertTrackerExit, connection, instance, platformName } from './indexer
 import { adapters } from './native'
 import { mediaFetch, withSource } from './network'
 import type { ResolvedMusicResource, SearchTrack } from './providers'
-import { matches } from './search'
+import { type Match, matches, verifiedShare } from './search'
 import { session } from './sources'
 import { buildMusicFileTags, type MusicFileTags, prepareMusicFile, supportsMusicFileTagging } from './tags'
 import { fetchNeteaseMusicCover } from './tags/cover-loader'
-import { capabilities } from './torznab'
+import type { TelegramResult } from './telegram'
+import { allProtocols, capabilities, torrents, torznabQuery } from './torznab'
 export const track = z.object({
   trackId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
   quality: z.enum(['standard', 'exhigh', 'lossless', 'hires']).default('standard'),
@@ -71,12 +71,19 @@ async function actionGrant(rule: Rule, title: string) {
   const id = `${time.slice(0, 8)}-${time.slice(8)}-7${crypto.randomUUID().slice(15)}`
   return { id, fingerprint: await fingerprint(rule), title }
 }
-function delivery(platform: string, release: Release) {
+export function delivery(platform: string, release: Release) {
   return !release.download || adapters.get(platform)?.resolvesMagnet || site(platform).download?.infohash
     ? 'magnet'
     : 'torrent'
 }
-async function torrentLink(c: C, id: string, generation: string, revision: string, platform: string, release: Release) {
+export async function torrentLink(
+  c: C,
+  id: string,
+  generation: string,
+  revision: string,
+  platform: string,
+  release: Release,
+) {
   const url = release.download ?? release.privateMagnet ?? release.magnet!
   const action = await actionGrant(site(platform), release.title)
   const token = await seal(c, 'torrent', { action, id, generation, revision, url, exp: Date.now() + 900000 })
@@ -199,9 +206,7 @@ async function tagged(
   void file.body.pipeTo(writable)
   return new Response(readable, { status: 200, headers })
 }
-const QUALITIES = { lossless: 'FLAC', exhigh: 'MP3 320', standard: 'MP3' } as const
-type Offered = keyof typeof QUALITIES
-function trackLink(
+export function trackLink(
   c: C,
   source: string,
   generation: string,
@@ -221,11 +226,12 @@ function trackLink(
   })
 }
 export async function find(c: C) {
-  const { hits, failed, tunnelFailures, expired } = await matches(c)
+  const query = torznabQuery(c, allProtocols(c))
+  const { hits, failed, tunnelFailures, expired } = await matches(c, query)
   const quality = track.shape.quality.parse(c.req.query('quality'))
   const items = await Promise.all(
-    hits.map(async ({ source, platform, generation, revision, track: t }) => {
-      if ('delivery' in t) return { ...t, source, platform, artists: [], qualities: [] }
+    hits.map(async ({ source, platform, generation, revision, track: t, share }) => {
+      if ('delivery' in t) return { ...verifiedShare(t, share), source, platform, artists: [], qualities: [] }
       if (!('artists' in t)) {
         const { download, magnet, privateMagnet, ...listed } = t
         return {
@@ -261,121 +267,70 @@ export async function index(c: C) {
   const t = c.req.query('t')
   if (t === 'caps')
     return c.body(xml.build({ caps: await capabilities(c) }), 200, { 'Content-Type': 'application/xml' })
-  if (t !== 'book' && t !== 'music' && t !== 'search' && t !== 'movie' && t !== 'tvsearch') throw new HTTPException(400)
-  const asked = c.req.query('quality')
-  const qualities: Offered[] = asked
-    ? [z.enum(['lossless', 'exhigh', 'standard']).parse(asked)]
-    : ['lossless', 'exhigh', 'standard']
+  if (!t) throw new HTTPException(400)
+  const query = torznabQuery(c, torrents(c))
   const limit = z.coerce.number().int().min(1).max(300).default(100).parse(c.req.query('limit'))
   const offset = z.coerce.number().int().nonnegative().default(0).parse(c.req.query('offset'))
-  const { hits, failed } = await matches(c)
+  const { hits, failed, next } = await matches(c, query)
+  if (next !== undefined) c.header('X-Next-Batch', String(next))
   if (failed.length) c.header('X-Failed-Sources', failed.join(','))
-  const releases = hits.flatMap((hit) =>
-    qualities
-      .filter((q, i) =>
-        'artists' in hit.track ? (hit.track.qualities ?? music(hit.platform).qualities).includes(q) : i === 0,
-      )
-      .map((quality) => ({ ...hit, quality })),
-  )
+  const feed = hits.filter((hit): hit is Match & { track: Release | TelegramResult } => !('artists' in hit.track))
   const items = await Promise.all(
-    releases
-      .slice(offset, offset + limit)
-      .map(async ({ track: v, source, platform, generation, revision, quality }) => {
-        if ('delivery' in v) {
-          const share = v.delivery === 'cloudshare'
-          return {
-            title: v.title,
-            guid: { '@_isPermaLink': 'false', '#text': v.id },
-            link: v.url,
-            comments: v.details,
-            size: share ? v.size : undefined,
-            category: v.category,
-            pubDate: v.published,
-            // [spec: torznab/standard-feed]
-            enclosure: share ? undefined : { '@_url': v.url, '@_type': 'application/x-bittorrent' },
-            'torznab:attr': [
-              attribute('protocol', share ? 'cloudshare' : 'torrent'),
-              attribute('delivery', v.delivery),
-              attribute('source', 'telegram'),
-              attribute('indexer', source),
-              attribute('category', String(v.category[0])),
-              ...(share
-                ? Object.entries({
-                    provider: v.provider,
-                    passcode: v.passcode,
-                    sharename: v.shareName,
-                    filename: v.fileName,
-                    size: v.size,
-                    files: v.files,
-                    sharekind: v.shareKind,
-                    expiresat: v.expiresAt,
-                    verifiedat: v.verifiedAt,
-                  }).flatMap(([key, value]) => (value === undefined ? [] : [attribute(key, String(value))]))
-                : [attribute('magneturl', v.url)]),
-            ],
-          }
-        }
-        if (!('artists' in v)) {
-          const url = await torrentLink(c, source, generation, revision, platform, v)
-          return {
-            title: v.title,
-            guid: { '@_isPermaLink': 'false', '#text': source + ':' + v.id },
-            link: url,
-            category: v.category,
-            comments: v.details,
-            pubDate: v.published && new Date(v.published).toUTCString(),
-            size: v.size,
-            enclosure: { '@_url': url, '@_type': 'application/x-bittorrent', '@_length': v.size },
-            'torznab:attr': [
-              attribute('protocol', 'torrent'),
-              attribute('delivery', delivery(platform, v)),
-              attribute('source', platform),
-              attribute('indexer', source),
-              ...v.category.map((cat) => attribute('category', String(cat))),
-              ...Object.entries({
-                requiresaction: site(platform).action,
-                downloadvolumefactor: v.downloadVolumeFactor,
-                uploadvolumefactor: v.uploadVolumeFactor,
-                minimumratio: v.minimumRatio,
-                minimumseedtime: v.minimumSeedTime,
-                grabs: v.grabs,
-                seeders: v.seeders,
-                leechers: v.leechers,
-                peers: v.seeders !== undefined && v.leechers !== undefined ? v.seeders + v.leechers : undefined,
-                magneturl: v.magnet,
-              }).flatMap(([k, n]) => (n === undefined ? [] : [attribute(k, String(n))])),
-            ],
-          }
-        }
-        const url = await trackLink(c, source, generation, revision, v, quality)
+    feed.slice(offset, offset + limit).map(async ({ track: v, source, platform, generation, revision }) => {
+      if ('delivery' in v)
         return {
-          link: url,
-          category: 3000,
-          title: `${[v.artists.join(', '), v.title].filter(Boolean).join(' - ')} [${v.verified?.extension.toUpperCase() ?? QUALITIES[quality]}]`,
-          guid: { '@_isPermaLink': 'false', '#text': `${identity(source, v.id)}:${quality}` },
-          enclosure: {
-            '@_url': url,
-            '@_type': v.verified?.contentType ?? (quality === 'lossless' ? 'audio/flac' : 'audio/mpeg'),
-          },
+          title: v.title,
+          guid: { '@_isPermaLink': 'false', '#text': v.id },
+          link: v.url,
+          comments: v.details,
+          category: v.category,
+          pubDate: v.published,
+          // [spec: torznab/standard-feed]
+          enclosure: { '@_url': v.url, '@_type': 'application/x-bittorrent' },
           'torznab:attr': [
-            attribute('category', '3000'),
-            attribute('protocol', 'http'),
-            attribute('source', platform),
+            attribute('delivery', v.delivery),
+            attribute('source', 'telegram'),
             attribute('indexer', source),
-            attribute('track', v.title),
-            ...v.artists.map((artist) => attribute('artist', artist)),
-            ...(v.durationMs ? [attribute('durationms', String(v.durationMs))] : []),
-            attribute('album', v.album ?? ''),
-            attribute('quality', quality),
+            attribute('category', String(v.category[0])),
+            attribute('magneturl', v.url),
           ],
         }
-      }),
+      const url = await torrentLink(c, source, generation, revision, platform, v)
+      return {
+        title: v.title,
+        guid: { '@_isPermaLink': 'false', '#text': source + ':' + v.id },
+        link: url,
+        category: v.category,
+        comments: v.details,
+        pubDate: v.published && new Date(v.published).toUTCString(),
+        size: v.size,
+        enclosure: { '@_url': url, '@_type': 'application/x-bittorrent', '@_length': v.size },
+        'torznab:attr': [
+          attribute('delivery', delivery(platform, v)),
+          attribute('source', platform),
+          attribute('indexer', source),
+          ...v.category.map((cat) => attribute('category', String(cat))),
+          ...Object.entries({
+            requiresaction: site(platform).action,
+            downloadvolumefactor: v.downloadVolumeFactor,
+            uploadvolumefactor: v.uploadVolumeFactor,
+            minimumratio: v.minimumRatio,
+            minimumseedtime: v.minimumSeedTime,
+            grabs: v.grabs,
+            seeders: v.seeders,
+            leechers: v.leechers,
+            peers: v.seeders !== undefined && v.leechers !== undefined ? v.seeders + v.leechers : undefined,
+            magneturl: v.magnet,
+          }).flatMap(([k, n]) => (n === undefined ? [] : [attribute(k, String(n))])),
+        ],
+      }
+    }),
   )
   const channel = {
     title: 'Index',
     link: new URL('/', c.req.url).href,
     description: 'Search results',
-    'torznab:response': { '@_offset': offset, '@_total': releases.length },
+    'torznab:response': { '@_offset': offset, '@_total': feed.length },
     item: items,
   }
   return c.body(

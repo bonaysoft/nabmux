@@ -1,0 +1,125 @@
+# Anynab
+
+Anynab is an HTTP and JSON protocol through which a media client searches a release source. A source that speaks it is an **addon**: anyone can write one for a site, and a site can serve one itself. A client adds an addon by its URL and needs no other setup unless the addon's manifest asks for it.
+
+Torznab and Newznab describe a release by the categories and text of a search and answer with a torrent or an NZB. Anynab carries what they cannot: a search for a known work by its public identifiers, and releases of any protocol, including a file on a web server and a share on a cloud drive, in one typed answer. Torrents are among them, so an addon need not also speak Torznab. NabMux answers both: Torznab with its torrents, for the clients of that ecosystem, and Anynab with all its releases ([ADR 0012](adr/0012-anynab.md)).
+
+## Requests
+
+The addon URL is the base of every path below, without a trailing slash, such as `https://nabmux.example.com/anynab`. It uses HTTPS unless it names a loopback or private host. Every response is JSON in UTF-8, and a client ignores fields it does not know, so an addon adds fields without breaking a client.
+
+A client names the protocol version it speaks in `API-Version`, such as `API-Version: 2026-12-20`. The addon answers in that version if it lists it in its manifest, and with `400` otherwise. A request without the header is answered in the addon's latest version. This document defines version `2026-12-20`.
+
+An addon that issues its own keys, as NabMux does, reads one from `Authorization: Bearer <key>`. An addon that keeps no accounts receives what its user configured in `Anynab-Config`, a base64url-encoded JSON object whose properties are the manifest's `config` fields, on every request. Both are headers so that a key or a password never appears in a URL, where proxies and access logs keep it. A client that sends a secret value uses HTTPS whatever the host.
+
+An error is RFC 9457 `application/problem+json`, and a client acts on its status:
+
+| Status | Meaning | The client |
+| --- | --- | --- |
+| `400` | A parameter or version the addon does not support | Does not repeat the request |
+| `401` | No key, or one the addon does not accept | Asks its user to reconfigure the addon |
+| `404` | A release that no longer exists | Searches again |
+| `429` | Too many requests | Waits for `Retry-After` |
+| `502`, `503` | Every source the search needed failed | Treats the addon as unavailable for this search |
+
+## Manifest
+
+`GET /manifest` describes the addon. It needs no key, so that a client can show the addon's name and settings before its user enters any.
+
+```json
+{
+  "id": "com.github.bonaysoft.nabmux.3f9a1c2b7d",
+  "name": "NabMux",
+  "version": "1.0.0",
+  "description": "Music platforms, trackers and Telegram channels",
+  "homepage": "https://github.com/bonaysoft/nabmux",
+  "apiVersions": ["2026-12-20"],
+  "auth": "bearer",
+  "config": [],
+  "protocols": ["torrent", "http", "cloudshare"],
+  "searches": {
+    "movie": ["q", "title", "year"],
+    "tv": ["q", "title", "season", "episode"],
+    "album": ["q", "artist", "album"],
+    "song": ["q", "artist", "track"],
+    "ebook": ["q", "title", "author"],
+    "audiobook": ["q", "title", "author"]
+  },
+  "reach": "aggregator",
+  "releaseLookup": true
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | A stable reverse-domain identifier. A client that is given the same `id` twice is looking at the same addon, whatever its URL. |
+| `version` | The addon's own version, for display. |
+| `apiVersions` | The protocol versions the addon answers in. |
+| `auth` | `bearer` when the addon issues keys, `none` otherwise. |
+| `config` | The settings a user enters, each `{ "key", "label", "type", "required", "secret", "options" }`. `type` is `string`, `number`, `boolean` or `select`. A `secret` field is stored encrypted and shown masked by the client. |
+| `protocols` | The protocols of the releases the addon can return, for this key. |
+| `searches` | For each kind the addon serves, the search parameters it honours. A kind absent from it is not served. |
+| `reach` | `specialist` for a source of one kind of media, `aggregator` for one that searches many sources, `public` for a single public site. A client uses it to order its addons. |
+| `releaseLookup` | Whether `GET /releases/{releaseId}` is served. |
+
+The manifest depends on the key when the addon gives keys different access, as NabMux does with protocols. A client that keeps a manifest reads it again when its key changes and when the addon fails its checks.
+
+## Searching
+
+`GET /releases` searches, with these parameters:
+
+| Parameter | Meaning |
+| --- | --- |
+| `kind` | `movie`, `tv`, `album`, `song`, `ebook` or `audiobook`. Required with any identifier or descriptive field. |
+| `q` | Free text, as a person types it. A search may give `q` alone, without `kind`. |
+| `imdbId`, `tmdbId`, `tvdbId` | The film or series. `imdbId` keeps its `tt` prefix. |
+| `musicbrainzReleaseGroupId`, `musicbrainzRecordingId` | The album or the recording. |
+| `isbn` | The book, as ISBN-13. |
+| `title`, `year`, `season`, `episode`, `artist`, `album`, `track`, `author` | The work described in words, for an addon that cannot search by identifier. |
+| `protocol` | Comma-separated protocols. The answer holds only releases of these. Without it, every protocol the key allows. |
+| `cursor` | The `pagination.nextCursor` of the previous page. |
+
+A client sends every identifier and descriptive field it knows that the manifest lists for the kind, and the addon uses the most precise it can. The kind is part of the search because the same words name an album and a song, a film and its series, and only the client knows which it wants. An addon never guesses it from the text.
+
+```json
+{
+  "items": [],
+  "pagination": { "nextCursor": "c2Vjb25k" },
+  "failedSources": ["Example Tracker"]
+}
+```
+
+The first page holds the releases of the sources the addon expects to serve the search best, and each next page those of the following sources. A client fetches the next page only while it has not found a release it accepts, so an addon that searches many sources searches only as many as the client needs. A page without `nextCursor` is the last. `failedSources` names, for display, the sources that failed for this page while others answered. Each page is a new search of its sources, and a cursor stays valid for at most fifteen minutes.
+
+## Releases
+
+Every release has these fields, and the fields of its protocol in an object named after it:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Stable across searches and pages for the same release. A client deduplicates by it. |
+| `protocol` | `torrent`, `http`, `cloudshare` or `usenet`. A client skips a release whose protocol it does not know. |
+| `title` | The release's own name, such as a torrent name or a file name. |
+| `kind` | The kind the addon found it for. |
+| `size` | Total bytes, when known. |
+| `publishedAt` | ISO 8601 UTC. |
+| `source` | `{ "id", "name" }` of the site or platform it came from. |
+| `infoUrl` | A page about the release, for a person. |
+| `subject` | The identifiers and fields of the work the addon matched it to, with the names of the search parameters, such as `{ "imdbId": "tt0944947", "season": 1, "episode": 2 }`. Absent when the addon matched it only by text. |
+| `expiresAt` | When its links stop working. A client that needs them later calls `GET /releases/{releaseId}`, or searches again when `releaseLookup` is false. |
+| `requiresAction` | `thanks`, `comment` or `login` when the site requires that of a person before it serves the release. |
+
+| Protocol | Object | Fields |
+| --- | --- | --- |
+| `torrent` | `torrent` | `magnetUri` or `torrentUrl` (at least one), `infoHash`, `seeders`, `leechers`, `grabs`, `files`, `downloadFactor`, `uploadFactor`, `minimumRatio`, `minimumSeedSeconds` |
+| `http` | `file` | `url`, `contentType`, `fileName`, `quality` (`lossless`, `high` or `standard`), `bitrate`, `durationMs` |
+| `cloudshare` | `share` | `provider`, `url`, `passcode`, `name`, `shareKind` (`file`, `folder` or `collection`), `files`, `verifiedAt` |
+| `usenet` | `nzb` | `url`, `grabs`, `group`, `poster`, `files` |
+
+A `downloadFactor` of `0` is freeleech, and an `uploadFactor` of `2` double upload credit. A `file.url` is fetched without the addon's key: it carries its own authorization, expires at `expiresAt`, and names the file in `Content-Disposition`. A `cloudshare` provider is the drive the share lives on, one of `quark`, `115`, `aliyundrive`, `baidu`, `123pan`, `tianyi`, `mobile`, `uc`, `xunlei`, `pikpak` and `guangya`, and the addon has confirmed at search time that the share's root listing is readable and not empty.
+
+`GET /releases/{releaseId}` returns one release as `GET /releases` would, with fresh links, or `404` when it is gone. Values that change between searches, such as seeders and leechers, may be absent from it.
+
+## What a client trusts
+
+A client treats an addon's answers as input from a stranger, because anyone can publish an addon. It validates them against this document and caps their size and time. It fetches a `torrentUrl`, `file.url` or `nzb.url` only when it resolves to a public address, unless its user marked the addon as trusted, so that an addon cannot reach into the network the client runs in. It keeps a `passcode` out of logs and shows it only to a person who may take the share, and it does the same with every `secret` config value.

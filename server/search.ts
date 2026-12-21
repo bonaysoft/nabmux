@@ -1,6 +1,5 @@
 import { HTTPException } from 'hono/http-exception'
-import { z } from 'zod'
-import { allows, type C, digest } from './auth'
+import { type C, digest } from './auth'
 import { accepts, directOnly, type Release, searchSite } from './cardigann'
 import { TrackerLoginError } from './cardigann/transport'
 import { music } from './definitions'
@@ -12,27 +11,29 @@ import { confirmed } from './share-check'
 import { withQuality } from './share-details'
 import { batchSize, bookCategory, musicCategory, sourceBatches } from './source-order'
 import { withRecovery } from './source-recovery'
-import { searchChannel, type TelegramResult, telegram, wantedDrives } from './telegram'
-import { categories, enabled, videoFilter } from './torznab'
+import { searchChannel, type TelegramResult, telegram } from './telegram'
+import { categories, enabled, type Query, videoFilter } from './torznab'
 
-type Match = {
+type Share = Exclude<Awaited<ReturnType<typeof confirmed>>, false>
+export type Match = {
   source: string
   platform: string
   generation: string
   revision: string
   track: SearchTrack | Release | TelegramResult
+  share?: Share
 }
 const cached = searchCache<Match[]>()
 async function catalogue(
   c: C,
   row: Awaited<ReturnType<typeof rows>>[number],
-  q: string,
+  query: Query,
   cat: number[],
-  wanted?: Set<string>,
 ): Promise<Match[]> {
   const { id: source, platform, generation } = row
+  const { q, mode, season, ep } = query
   if (telegram(platform)) {
-    return (await searchChannel(platform, q, wanted)).map((track) => ({
+    return (await searchChannel(platform, q)).map((track) => ({
       source,
       platform,
       generation,
@@ -44,12 +45,12 @@ async function catalogue(
     if (directOnly(platform) && row.exit_name !== 'direct') throw new HTTPException(403)
     return (
       await searchSite(platform, q, cat, false, (await connection(c, row))?.account, {
-        '.Query.Type': c.req.query('t') ?? 'search',
-        '.Query.Season': c.req.query('season') ?? '',
-        '.Query.Ep': c.req.query('ep') ?? '',
-        '.Query.Artist': c.req.query('artist') ?? '',
-        '.Query.Album': c.req.query('album') ?? '',
-        '.Query.Title': c.req.query('track') ?? q,
+        '.Query.Type': mode,
+        '.Query.Season': season === undefined ? '' : String(season),
+        '.Query.Ep': ep === undefined ? '' : String(ep),
+        '.Query.Artist': query.artist ?? '',
+        '.Query.Album': query.album ?? '',
+        '.Query.Title': query.track ?? q,
       })
     ).map((track) => ({
       source,
@@ -66,29 +67,14 @@ async function catalogue(
     .map((track) => ({ source, platform, generation, revision: currentRevision(), track }))
 }
 
-export async function matches(c: C) {
-  const q = ['artist', 'album', 'q', 'track']
-    .map((k) => c.req.query(k))
-    .filter(Boolean)
-    .join(' ')
-    .trim()
+export async function matches(c: C, query: Query) {
+  const { q, mode, cat: requested, batch, wholeAlbums: album } = query
   if (!q || q.length > 160) throw new HTTPException(400)
-  const { instances, exact, platform, protocol } = await enabled(c)
-  const video = videoFilter(c, q)
+  const { instances, exact, platform } = await enabled(c, query)
+  const video = videoFilter(query)
   const prefix = /^(netease|qqmusic|kuwo):(?:track:)?[\w-]+$/.exec(q)?.[1]
   if (prefix && platform && prefix !== platform) throw new HTTPException(400)
   const selected = platform ?? prefix ?? (!video.group && !exact && /^\d+$/.test(q) ? 'netease' : undefined)
-  const requested =
-    z
-      .string()
-      .regex(/^\d{4}(,\d{4}){0,30}$/)
-      .optional()
-      .parse(c.req.query('cat'))
-      ?.split(',')
-      .map(Number) ?? []
-  const wanted = wantedDrives(c.req.query('provider'))
-  const mode = c.req.query('t')
-  const album = mode === 'music' && !!c.req.query('album') && !c.req.query('track')
   const group = video.group || (mode === 'book' ? 7000 : mode === 'music' ? 3000 : 0)
   const cat = group
     ? requested.length
@@ -96,33 +82,31 @@ export async function matches(c: C) {
       : [group]
     : requested
   const ebooks = cat.some((id) => id !== 3030)
-  const batch = z.coerce.number().int().min(0).max(10000).optional().parse(c.req.query('batch'))
-  const musicTracker = album || (mode === 'music' && batch !== undefined && !!c.req.query('track'))
   const eligible = instances.filter((r) => {
     if (group && !cat.length) return false
     if (telegram(r.platform)) return !platform && !prefix && (!cat.length || cat.includes(2000) || cat.includes(5000))
     if (!r.platform.startsWith('bt:')) return !album && accepts(cat, 3000) && (!selected || r.platform === selected)
-    if (prefix || (mode === 'music' && !musicTracker)) return false
+    if (prefix) return false
     return (
       !cat.length ||
       categories(r.platform).some(
         ({ code }) =>
-          accepts(cat, code) && (!musicTracker || musicCategory(code)) && (mode !== 'book' || bookCategory(code)),
+          accepts(cat, code) && (mode !== 'music' || musicCategory(code)) && (mode !== 'book' || bookCategory(code)),
       )
     )
   })
   const batches = batch === undefined ? [eligible] : sourceBatches(eligible, cat)
   const active = batches[batch ?? 0] ?? []
-  const more = batch !== undefined && batch + 1 < batches.length
-  if (more) c.header('X-Next-Batch', String(batch + 1))
+  const next = batch !== undefined && batch + 1 < batches.length ? batch + 1 : undefined
+  const more = next !== undefined
   const expired: string[] = []
-  if (!active.length) return { hits: [], failed: [], tunnelFailures: [], expired }
+  if (!active.length) return { hits: [], failed: [], failedPlatforms: [], tunnelFailures: [], expired, next }
   const slots = Array.from({ length: batch === undefined ? 6 : batchSize }, () => Promise.resolve())
   let nextSlot = 0
   const pages = await Promise.allSettled(
     active.map(async (row) => {
       const run = () =>
-        withRecovery(c, row, () => withExit(c, row.exit_name, () => catalogue(c, row, q, cat, wanted), row.revision))
+        withRecovery(c, row, () => withExit(c, row.exit_name, () => catalogue(c, row, query, cat), row.revision))
       const load = () => {
         if (!telegram(row.platform)) return run()
         const slot = nextSlot++ % slots.length
@@ -146,29 +130,22 @@ export async function matches(c: C) {
           c.req.query('apikey'),
         ]),
       )
-      const query = JSON.stringify([
-        mode,
-        q,
-        cat,
-        wanted && [...wanted].sort(),
-        ...['season', 'ep', 'artist', 'album', 'track'].map((k) => c.req.query(k)),
-      ])
-      return cached(source, query, load)
+      const { artist, album, track, season, ep } = query
+      return cached(source, JSON.stringify([mode, q, cat, season, ep, artist, album, track]), load)
     }),
   )
   const failed: string[] = []
+  const failedPlatforms: string[] = []
   const tunnelFailures: string[] = []
   const lists = pages.map((page, i) => {
     if (page.status === 'fulfilled')
       return page.value.filter(({ track }) => {
         if ('delivery' in track) {
           const delivery = track.delivery === 'magnet' ? 'torrent' : 'cloudshare'
-          if ((protocol && delivery !== protocol) || !allows(c, delivery) || !accepts(cat, track.category[0]))
-            return false
-          if (wanted && 'provider' in track && !wanted.has(track.provider)) return false
+          if (!query.protocols.includes(delivery) || !accepts(cat, track.category[0])) return false
           return video.matches(track.title)
         }
-        if ('category' in track && musicTracker) return track.category.some(musicCategory)
+        if ('category' in track && mode === 'music') return track.category.some(musicCategory)
         if ('category' in track && mode === 'book')
           return track.category.some((code) => (code === 3030 ? cat.includes(3030) : bookCategory(code) && ebooks))
         return video.matches(track.title)
@@ -185,6 +162,7 @@ export async function matches(c: C) {
     if (page.reason instanceof TunnelError) tunnelFailures.push(active[i].id)
     if (page.reason instanceof TrackerLoginError) expired.push(active[i].id)
     failed.push(active[i].id)
+    failedPlatforms.push(active[i].platform)
     return []
   })
   const reached = active.filter(
@@ -242,14 +220,17 @@ export async function matches(c: C) {
       if (!('delivery' in track)) return [hit]
       if (seen.has(track.id)) return []
       seen.add(track.id)
-      if (track.delivery === 'cloudshare' && typeof info === 'object') {
-        const title = withQuality(track.title, info.fileName, info.shareName)
-        return [{ ...hit, track: { ...track, ...info, title } }]
-      }
-      return [hit]
+      return [typeof info === 'object' ? { ...hit, share: info } : hit]
     }),
     failed,
+    failedPlatforms,
     tunnelFailures,
     expired,
+    next,
   }
+}
+
+export function verifiedShare<T extends TelegramResult>(track: T, share?: Share) {
+  if (!share || track.delivery !== 'cloudshare') return track
+  return { ...track, ...share, title: withQuality(track.title, share.fileName, share.shareName) }
 }

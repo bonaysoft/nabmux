@@ -9,7 +9,7 @@ Feature: Manage saved indexers
   @indexers/search
   Scenario: Retrieve from one selected indexer
     Given a tested music indexer
-    When a listener selects it in the console or a client selects it in Torznab
+    When a listener selects it in the console
     Then only that indexer participates and its signed link delivers authorized full audio
 
   @indexers/manage

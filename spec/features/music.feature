@@ -15,7 +15,7 @@ Feature: Find music and retrieve an authorized full recording
   Scenario: Search music
     Given a configured music source
     When a client searches by title or known source track
-    Then it receives Torznab results with stable identities and audio enclosures
+    Then it receives Anynab releases with stable identities and signed file links
     And each recording is offered once per quality as an HTTP release whose title names its format
 
   @music/search-retrievable
@@ -40,7 +40,7 @@ Feature: Find music and retrieve an authorized full recording
     Given NetEase, QQ Music and Kuwo share some titles and track numbers
     When a client searches for a title
     Then the results identify the provider and preserve each provider's ranking
-    And a source filter narrows the feed to one provider
+    And the console's source filter narrows the results to one provider
     And a failed provider leaves the other results available
 
   @music/boundary

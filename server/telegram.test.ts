@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { channelQueries, parseChannel, splitYear, wantedDrives } from './telegram'
+import { parseChannel, splitYear } from './telegram'
 
 const post = (body: string, q = '庆余年') => parseChannel('<div class="tgme_widget_message_text">' + body + '</div>', q)
 
@@ -56,23 +56,6 @@ test('[spec: telegram/drives] recognize PikPak posts with a title below the link
   ])
 })
 
-test('[spec: telegram/providers] narrow the channel query by drive keyword and fall back to the plain title', () => {
-  expect(wantedDrives('quark, nonsense')).toEqual(new Set(['quark']))
-  expect(wantedDrives('nonsense')).toBeUndefined()
-  expect(wantedDrives(undefined)).toBeUndefined()
-  expect(channelQueries('庆余年')).toEqual(['庆余年'])
-  expect(channelQueries('庆余年', new Set(['quark']))).toEqual(['庆余年 quark'])
-  expect(channelQueries('庆余年', new Set(['aliyundrive']))).toEqual(['庆余年 alipan', '庆余年 aliyundrive'])
-  expect(channelQueries('庆余年', new Set(['quark', '115']))).toEqual(['庆余年', '庆余年 quark'])
-  expect(channelQueries('庆余年', new Set(['quark', 'xunlei', 'baidu']))).toEqual([
-    '庆余年 quark',
-    '庆余年 xunlei',
-    '庆余年 baidu',
-  ])
-  expect(channelQueries('庆余年', new Set(['quark', 'xunlei', 'baidu', 'uc']))).toEqual(['庆余年'])
-  expect(post('庆余年<br>https://pan.quark.cn/s/abcdef')).toHaveLength(1)
-})
-
 test('[spec: telegram/year] a year in the query matches any bracketing and yields to posts with no year', () => {
   const q = '第二十条 2024'
   const link = '<br>https://pan.quark.cn/s/abcdefgh'
@@ -95,8 +78,6 @@ test('[spec: telegram/year] Telegram is searched by title only', () => {
   expect(splitYear('Movie (2024)')).toEqual({ title: 'Movie', year: '2024' })
   expect(splitYear('2012')).toEqual({ title: '2012', year: undefined })
   expect(splitYear('庆余年')).toEqual({ title: '庆余年', year: undefined })
-  const { title } = splitYear('庆余年 2024')
-  expect(channelQueries(title, new Set(['quark']))).toEqual(['庆余年 quark'])
 })
 
 test('[spec: telegram/source-page] name the public post only when the page identifies it', () => {

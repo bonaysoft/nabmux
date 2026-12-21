@@ -64,6 +64,25 @@ vi.mock('./providers', async (original) => {
     ),
   }
 })
+const caches = vi.hoisted(() => {
+  const all: { reset: () => void }[] = []
+  return {
+    all,
+    fresh() {
+      for (const cache of all) cache.reset()
+    },
+  }
+})
+vi.mock('./search-cache', async (original) => {
+  const real = await original<typeof import('./search-cache')>()
+  return {
+    searchCache<T>() {
+      let current = real.searchCache<T>()
+      caches.all.push({ reset: () => (current = real.searchCache<T>()) })
+      return (source: string, query: string, load: () => Promise<T>) => current(source, query, load)
+    },
+  }
+})
 let env: Env['Bindings']
 const origin = 'https://example.org'
 const call = (path: string, body?: unknown, key = 'client', cookie = '') =>
@@ -75,6 +94,40 @@ const call = (path: string, body?: unknown, key = 'client', cookie = '') =>
     },
     env,
   )
+// biome-ignore lint/suspicious/noExplicitAny: release JSON is asserted field by field
+type Item = Record<string, any>
+type Page = { items: Item[]; pagination: { nextCursor?: string }; failedSources: string[] }
+const anynab = (path: string, key = 'client', headers: Record<string, string> = {}) =>
+  app.request(
+    `${origin}/anynab${path}`,
+    { headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...headers } },
+    env,
+  )
+async function releases(query: string, key = 'client') {
+  const response = await anynab(`/releases?${query}`, key)
+  expect(response.status, query).toBe(200)
+  return (await response.json()) as Page
+}
+const items = async (query: string, key = 'client') => (await releases(query, key)).items
+async function everyPage(query: string, key = 'client') {
+  const pages: Page[] = []
+  let cursor: string | undefined
+  do {
+    const page = await releases(query + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''), key)
+    pages.push(page)
+    cursor = page.pagination.nextCursor
+  } while (cursor)
+  return pages
+}
+const recordings = async (query: string, source?: string, key = 'client') =>
+  (await items(query, key)).filter((item) => item.protocol === 'http' && (!source || item.source.id === source))
+const fileUrl = async (query: string, source?: string, quality = 'lossless') =>
+  new URL((await recordings(query, source)).find((item) => item.file.quality === quality)?.file.url)
+async function consoleItems(cookie: string, query: string) {
+  const response = await call(`/admin/search?${query}`, undefined, '', cookie)
+  expect(response.status, query).toBe(200)
+  return ((await response.json()) as { items: Item[] }).items
+}
 async function owner() {
   return (await call('/auth/login', { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD })).headers
     .get('set-cookie')!
@@ -128,6 +181,7 @@ let db: DatabaseSync
 const upgrade = readFileSync('migrations/0003_indexers.sql', 'utf8')
 beforeEach(async () => {
   vi.clearAllMocks()
+  caches.fresh()
   keys.clear()
   db = new DatabaseSync(':memory:')
   db.exec(readFileSync('migrations/0001_music.sql', 'utf8'))
@@ -180,39 +234,35 @@ test('[spec: music/connect] a synced account shows its state and never exposes t
   expect(sources).not.toContain('sensitive-cookie')
   expect(JSON.parse(sources).sources[0]).toMatchObject({ id: 'netease', sync: key.id, connected: true })
 })
-test('[spec: music/search] emit an escaped title and stable id', async () => {
-  const feed = await (await call('/api?t=music&q=Song&source=netease')).text()
-  expect(feed).toContain('Song &amp; &lt;test&gt;')
-  expect(feed).toContain('netease:track:42')
-  expect(feed).toContain('audio/mpeg')
+test('[spec: music/search] emit an exact title and stable id', async () => {
+  const [first] = await recordings('kind=song&q=Song', 'netease')
+  expect(first.title).toBe('Me - Song & <test> [FLAC]')
+  expect(first.source).toEqual({ id: 'netease', name: expect.any(String) })
+  expect((await recordings('kind=song&q=Song', 'netease'))[0].id).toBe(first.id)
+  expect((await recordings('kind=song&q=Song', 'netease')).map((item) => item.file.contentType)).toContain('audio/mpeg')
 })
 test('[spec: music/search] offer each quality as an HTTP release named by its format', async () => {
-  const feed = await (await call('/api?t=music&q=Song&source=netease')).text()
-  const titles = [...feed.matchAll(/<title>([^<]+)<\/title>/g)].map((m) => m[1]).slice(1)
-  expect(titles).toEqual([
-    'Me - Song &amp; &lt;test&gt; [FLAC]',
-    'Me - Song &amp; &lt;test&gt; [MP3 320]',
-    'Me - Song &amp; &lt;test&gt; [MP3]',
+  const found = await recordings('kind=song&q=Song', 'netease')
+  expect(found.map((item) => item.title)).toEqual([
+    'Me - Song & <test> [FLAC]',
+    'Me - Song & <test> [MP3 320]',
+    'Me - Song & <test> [MP3]',
   ])
-  expect(feed).toContain('netease:track:42:lossless')
-  expect(feed).toContain('audio/flac')
-  expect(feed.match(/name="protocol" value="http"/g)).toHaveLength(3)
-  const only = await (await call('/api?t=music&q=Song&source=netease&quality=exhigh')).text()
-  expect(only.match(/<item>/g)).toHaveLength(1)
-  expect((await call('/api?t=music&q=Song&source=netease&quality=hires')).status).toBe(400)
+  expect(found.map((item) => item.file.quality)).toEqual(['lossless', 'high', 'standard'])
+  expect(found[0].file.contentType).toBe('audio/flac')
+  expect(new Set(found.map((item) => item.id)).size).toBe(3)
+  expect(found.every((item) => item.kind === 'song')).toBe(true)
 })
 test('[spec: music/search-retrievable] offer a recording only at the qualities its search allowed', async () => {
   provider.qq.mockResolvedValueOnce([
     { id: '42', title: 'Granted', artists: ['X'], qualities: ['exhigh'] },
     { id: '43', title: 'Refused', artists: ['Y'], qualities: [] },
   ] as never)
-  const feed = await (await call('/api?t=music&q=Song&source=qqmusic')).text()
-  const titles = [...feed.matchAll(/<title>([^<]+)<\/title>/g)].map((m) => m[1]).slice(1)
-  expect(titles).toEqual(['X - Granted [MP3 320]'])
+  const found = await recordings('kind=song&q=Song', 'qqmusic')
+  expect(found.map((item) => item.title)).toEqual(['X - Granted [MP3 320]'])
 })
 test('[spec: music/retrieve] stream authorized audio and refuse tampering', async () => {
-  const feed = await (await call('/api?t=music&q=Song&source=netease')).text()
-  const url = new URL(feed.match(/enclosure url="([^"]+)"/)?.[1] ?? '')
+  const url = (await recordings('kind=song&q=Song', 'netease')).map((item) => new URL(item.file.url))[2]
   expect((await call(`${url.pathname}x`)).status).toBe(401)
   const recording = new Uint8Array(1024).fill(0x55)
   recording.set([0xff, 0xfb, 0x90, 0x64])
@@ -235,8 +285,7 @@ test('[spec: music/retrieve] stream authorized audio and refuse tampering', asyn
   }
 })
 test('[spec: music/retrieve] refuse a preview-only track but report a temporary platform block as retryable', async () => {
-  const feed = await (await call('/api?t=music&q=Song&source=netease')).text()
-  const url = new URL(feed.match(/enclosure url="([^"]+)"/)?.[1] ?? '')
+  const url = await fileUrl('kind=song&q=Song', 'netease')
   const refusal = (reason: 'trial_only' | 'risk_control' | 'rate_limited', status: 'unavailable' | 'unknown') =>
     new MusicResourceUnavailableError(reason, { status, reason, providerCode: null, providerDetails: {} })
   provider.resolve.mockRejectedValueOnce(refusal('trial_only', 'unavailable'))
@@ -258,33 +307,26 @@ test('[spec: music/boundary] no private library or provider APIs for index clien
     expect((await call(`/v1/netease/${op}`, {})).status).toBe(404)
   expect((await call('/api?t=caps', undefined, '')).headers.get('www-authenticate')).toBe('Bearer')
 })
-test('[spec: music/federated] independent provider ids, pagination and source selection', async () => {
-  const feed = await (await call('/api?t=music&q=test&quality=standard')).text()
-  expect([...feed.matchAll(/<guid[^>]+>([^<]+)/g)].map((m) => m[1])).toEqual([
-    'netease:track:42:standard',
-    'qqmusic:track:42:standard',
-    'kuwo:track:42:standard',
-  ])
-  expect(feed).toContain('name="durationms" value="123000"')
-  const filtered = await (await call('/api?t=search&q=test&source=kuwo')).text()
+test('[spec: music/federated] independent provider ids, ranking and console source selection', async () => {
+  const standard = (await recordings('kind=song&q=test')).filter((item) => item.file.quality === 'standard')
+  expect(standard.map((item) => item.source.id)).toEqual(['netease', 'qqmusic', 'kuwo'])
+  expect(new Set(standard.map((item) => item.id)).size).toBe(3)
+  expect(standard[1].file.durationMs).toBe(123000)
+  const cookie = await owner()
+  const filtered = await (await call('/admin/search?q=test&source=kuwo', undefined, '', cookie)).text()
   expect(filtered).toContain('Kuwo Song')
   expect(filtered).not.toContain('QQ Song')
-  expect(filtered).not.toContain('FLAC')
-  const page = await (await call('/api?t=music&q=test&quality=standard&offset=1&limit=1')).text()
-  expect(page).toContain('QQ Song')
-  expect(page).toContain('offset="1" total="3"')
-  expect(page.match(/<item>/g)).toHaveLength(1)
-  expect((await call('/api?t=music&q=test&source=unknown')).status).toBe(400)
+  expect((await call('/admin/search?q=test&source=unknown', undefined, '', cookie)).status).toBe(400)
 })
 test('[spec: music/federated] report a partial outage and refuse an entirely failed search', async () => {
   provider.qq.mockRejectedValueOnce(new Error('secret'))
-  const response = await call('/api?t=music&q=test')
-  expect(response.headers.get('X-Failed-Sources')).toBe('qqmusic')
-  const feed = await response.text()
-  expect(feed).toContain('Kuwo Song')
-  expect(feed).not.toContain('secret')
+  const page = await releases('kind=song&q=test')
+  expect(page.failedSources).toEqual(['QQ Music'])
+  expect(page.items.map((item) => item.title).join()).toContain('Kuwo Song')
+  expect(JSON.stringify(page)).not.toContain('secret')
   provider.kuwo.mockRejectedValueOnce(new Error('outage'))
-  expect((await call('/api?t=music&q=test&source=kuwo')).status).toBe(502)
+  const cookie = await owner()
+  expect((await call('/admin/search?q=test&source=kuwo', undefined, '', cookie)).status).toBe(502)
 })
 test('[spec: music/admin] issue API access without granting account import', async () => {
   const cookie = await owner()
@@ -386,8 +428,9 @@ test('[spec: music/selection] fresh grant selects lossless and keeps platform UR
 })
 
 test('[spec: music/federated] each enclosure pins the provider, song and album for tagging', async () => {
-  const feed = await (await call('/api?t=music&q=test&quality=standard')).text()
-  const urls = [...feed.matchAll(/enclosure url="([^"]+)"/g)].map((m) => new URL(m[1]))
+  const urls = (await recordings('kind=song&q=test'))
+    .filter((item) => item.file.quality === 'standard')
+    .map((item) => new URL(item.file.url))
   expect(urls).toHaveLength(3)
   const tickets = await Promise.all(
     urls.map((url) =>
@@ -440,8 +483,7 @@ test('[spec: music/egress] tunnel loss cannot send audio directly, and reassignm
   Object.assign(env, { EXIT_HOME: { fetch: tunnel } })
   const assign = (exit: string) => call('/admin/exits/qqmusic', { exit }, '', cookie)
   await assign('home')
-  const feed = await (await call('/api?t=music&q=test&source=qqmusic&quality=standard')).text()
-  const path = new URL(feed.match(/enclosure url="([^"]+)"/)?.[1] ?? '').pathname
+  const path = (await fileUrl('kind=song&q=test', 'qqmusic', 'standard')).pathname
   const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected'))
   try {
     provider.resolve.mockResolvedValueOnce({
@@ -454,7 +496,7 @@ test('[spec: music/egress] tunnel loss cannot send audio directly, and reassignm
     expect(tunnel).toHaveBeenCalledOnce()
     Reflect.deleteProperty(env, 'EXIT_HOME')
     expect((await call(path)).status).toBe(503)
-    expect((await call('/api?t=music&q=test&source=qqmusic')).status).toBe(502)
+    expect((await call('/admin/search?q=test&source=qqmusic', undefined, '', cookie)).status).toBe(502)
     await assign('direct')
     expect((await call(path)).status).toBe(410)
     expect(direct).not.toHaveBeenCalled()
@@ -471,8 +513,7 @@ test('[spec: music/egress] NetEase recordings come straight from its CDN while e
   const tunnel = vi.fn(async (_url: string) => audio())
   Object.assign(env, { EXIT_HOME: { fetch: tunnel } })
   expect((await call('/admin/exits/netease', { exit: 'home' }, '', cookie)).status).toBe(200)
-  const feed = await (await call('/api?t=music&q=Song&source=netease&quality=standard')).text()
-  const path = new URL(feed.match(/enclosure url="([^"]+)"/)?.[1] ?? '').pathname
+  const path = (await fileUrl('kind=song&q=Song', 'netease', 'standard')).pathname
   const direct = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => audio())
   try {
     for (const url of ['https://m701.music.126.net/a/b.mp3', 'https://music.163.com/song/media/outer/url']) {
@@ -577,33 +618,31 @@ test('[spec: indexers/add] tests and cancellation create nothing, only a success
   const { id } = (await saved.json()) as { id: string }
   expect(await list()).toMatchObject({ sources: [{ id, name: 'Audius', exit: 'direct', browserSync: false }] })
 })
-test('[spec: indexers/search] selected instance in console and RSS delivers its audio', async () => {
-  const { cookie, key } = await fresh()
+test('[spec: indexers/search] selected instance in the console delivers its audio', async () => {
+  const { cookie } = await fresh()
   const id = await add(cookie)
   await add(cookie)
   provider.qq.mockClear()
-  const results = await (await call(`/admin/search?q=test&indexer=${id}`, undefined, '', cookie)).json()
-  expect(results).toMatchObject({ items: [{ source: id, platform: 'qqmusic' }] })
-  const feed = await (await call(`/api?t=music&q=test&quality=standard&source=${id}`, undefined, key)).text()
-  expect(feed).toContain(`${id}:track:42:standard`)
-  expect(provider.qq).toHaveBeenCalledTimes(2)
+  const results = await consoleItems(cookie, `q=test&indexer=${id}`)
+  expect(results).toMatchObject([{ source: id, platform: 'qqmusic' }])
+  expect(provider.qq).toHaveBeenCalledTimes(1)
   expect(provider.kuwo).not.toHaveBeenCalled()
   const audio = vi
     .spyOn(globalThis, 'fetch')
     .mockResolvedValue(new Response('full recording', { headers: { 'Content-Type': 'audio/mpeg' } }))
   try {
-    const path = new URL(feed.match(/enclosure url="([^"]+)"/)?.[1] ?? '').pathname
+    const path = new URL(results[0].url).pathname
     expect(await (await call(path)).text()).toContain('full recording')
   } finally {
     audio.mockRestore()
   }
 })
 test('[spec: indexers/manage] status transitions and removal invalidate only the affected grants', async () => {
-  const { cookie, key } = await fresh()
+  const { cookie } = await fresh()
   const id = await add(cookie)
   const other = await add(cookie)
-  const feed = async (id: string) => (await call(`/api?t=music&q=test&indexer=${id}`, undefined, key)).text()
-  const path = async (id: string) => new URL((await feed(id)).match(/enclosure url="([^"]+)"/)?.[1] ?? '').pathname
+  const feed = async (id: string) => consoleItems(cookie, `q=test&indexer=${id}`)
+  const path = async (id: string) => new URL((await feed(id))[0].url).pathname
   const old = await path(id)
   const kept = await path(other)
   expect(await (await change(cookie, id, true)).json()).toMatchObject({ id, name: 'QQ Music' })
@@ -617,13 +656,13 @@ test('[spec: indexers/manage] status transitions and removal invalidate only the
     (await call('/admin/indexer-tests', { platform: 'audius', exit: 'direct', name: 'x' }, '', cookie)).status,
   ).toBe(400)
   expect((await change(cookie, id, false)).status).toBe(200)
-  expect(await feed(id)).not.toContain('<item>')
+  expect(await feed(id)).toEqual([])
   expect((await call(old)).status).toBe(410)
   await change(cookie, id, true)
   expect((await call(old)).status).toBe(410)
   const next = await path(id)
   expect((await change(cookie, id)).status).toBe(204)
-  expect(await feed(id)).not.toContain('<item>')
+  expect(await feed(id)).toEqual([])
   expect((await call(next)).status).toBe(410)
   expect((await call('/admin/tracks', { token: kept.slice(4) }, '', cookie)).status).toBe(200)
 })
@@ -647,13 +686,13 @@ test('[spec: indexers/upgrade] repeated migration preserves legacy credentials, 
     { id: 'qqmusic', account: 'Original', exit: 'home' },
     { id: 'kuwo' },
   ])
-  expect(await (await call('/api?t=music&q=42')).text()).toContain('netease:track:42')
+  expect((await recordings('kind=song&q=42')).map((item) => item.source.id)).toContain('netease')
   expect(provider.qq).not.toHaveBeenCalled()
-  expect(await (await call('/api?t=music&q=qqmusic:track:42')).text()).toContain('qqmusic:track:42')
+  expect((await recordings('kind=song&q=qqmusic:track:42')).map((item) => item.source.id)).toContain('qqmusic')
   expect(provider.qq).toHaveBeenCalledWith(['private-legacy-credential'], 'qqmusic:track:42')
   await change(cookie, 'qqmusic')
   db.exec(upgrade)
-  expect(await (await call('/api?t=music&q=test&source=qqmusic')).text()).not.toContain('<item>')
+  expect(await consoleItems(cookie, 'q=test&source=qqmusic')).toEqual([])
 })
 
 const linux = 'bt:Jackett:0:linuxtracker'
@@ -799,11 +838,9 @@ test('[spec: music-1/authorization] only a verified original enters the feed and
     expect(list.items[0]).not.toHaveProperty('url')
     expect(list.items[1].url).toBeTruthy()
     expect(JSON.stringify(list)).not.toMatch(/api\.jamendo|secret-client-id|verified/)
-    const path = '/api?t=music&q=test&source=jamendo'
-    const feed = await (await call(path, undefined, key)).text()
-    expect(feed).toContain(`${id}:track:2:lossless`)
-    expect(feed).not.toMatch(/Preview|api\.jamendo|secret-client-id/)
-    expect(await (await call(`${path}&quality=standard`, undefined, key)).text()).not.toContain('<item>')
+    const found = (await recordings('kind=song&q=test', id, key)).map((item) => item.file.quality)
+    expect(found).toEqual(['lossless'])
+    expect(JSON.stringify(await releases('kind=song&q=test', key))).not.toMatch(/Preview|api\.jamendo|secret-client-id/)
     const url = new URL(list.items[1].url!)
     expect(new Uint8Array(await (await call(url.pathname)).arrayBuffer())).toEqual(audio)
     server.mockResolvedValueOnce(new Response('<html>login</html>', { headers: { 'Content-Type': 'text/html' } }))
@@ -813,7 +850,7 @@ test('[spec: music-1/authorization] only a verified original enters the feed and
   }
 })
 test('[spec: instance-isolation/revocation] a late sync cannot overwrite a newer one', async () => {
-  const { cookie, key } = await fresh()
+  const { cookie } = await fresh()
   const id = await add(cookie)
   let begin!: () => void
   let finish!: () => void
@@ -834,7 +871,7 @@ test('[spec: instance-isolation/revocation] a late sync cannot overwrite a newer
   finish()
   expect((await late).status).toBe(200)
   provider.qq.mockClear()
-  await call(`/api?t=music&q=song&indexer=${id}`, undefined, key)
+  await consoleItems(cookie, `q=song&indexer=${id}`)
   expect(provider.qq).toHaveBeenCalledExactlyOnceWith(qqAccount('replacement'), 'song')
   expect(await (await call(`/admin/indexers/${id}`, undefined, '', cookie)).json()).toMatchObject({ account: 'Music' })
 })
@@ -845,20 +882,19 @@ test('[spec: instance-isolation/selection] same recording retains both ids and t
   const a = await add(cookie, 'direct', 'a')
   const b = await add(cookie, 'home', 'b')
   const feed = async (filter = '') =>
-    (await call(`/api?t=music&q=song&quality=standard${filter}`, undefined, key)).text()
+    (await consoleItems(cookie, `q=song${filter}`)).map((item) => `${item.source}:${item.id}`)
   provider.qq.mockClear()
-  expect(await feed(`&indexer=${b}`)).toContain(`${b}:track:42:standard`)
+  expect(await feed(`&indexer=${b}`)).toEqual([`${b}:42`])
   expect(provider.qq).toHaveBeenCalledExactlyOnceWith(qqAccount('b'), 'song')
-  for (const filter of ['', '&source=qqmusic']) {
-    const xml = await feed(filter)
-    expect(xml.match(/<item>/g)).toHaveLength(2)
-    for (const id of [a, b]) expect(xml).toContain(`${id}:track:42:standard`)
-  }
+  expect(await feed('&source=qqmusic')).toEqual([`${a}:42`, `${b}:42`])
+  const both = (await recordings('kind=song&q=song', undefined, key)).filter((item) => item.file.quality === 'standard')
+  expect(both.map((item) => item.source.id)).toEqual([a, b])
+  expect(new Set(both.map((item) => item.id)).size).toBe(2)
   expect(provider.qq).toHaveBeenCalledWith(qqAccount('a'), 'song')
 })
 
 test('[spec: instance-isolation/routing] test saved account, sync again and fetch audio through its tunnel', async () => {
-  const { cookie, key } = await fresh()
+  const { cookie } = await fresh()
   const direct = await add(cookie)
   const tunnel = vi.fn(async (url: string) =>
     url.includes('cdn-cgi')
@@ -884,15 +920,13 @@ test('[spec: instance-isolation/routing] test saved account, sync again and fetc
       await remote('search')
       return [{ id: '42', title: 'QQ Song', artists: ['X'], album: 'Album', durationMs: 123000 }]
     })
-    const feed = await (await call(`/api?t=music&q=song&indexer=${id}`, undefined, key)).text()
+    const [found] = await consoleItems(cookie, `q=song&indexer=${id}`)
     expect(provider.qq).toHaveBeenLastCalledWith(qqAccount('again'), 'song')
     provider.resolve.mockImplementationOnce(async () => {
       await remote('resolve')
       return { url: 'https://stream.qqmusic.qq.com/audio', headers: {}, extension: 'mp3', contentType: 'audio/mpeg' }
     })
-    expect(await (await call(new URL(feed.match(/enclosure url="([^"]+)"/)?.[1] ?? '').pathname)).text()).toContain(
-      'recording',
-    )
+    expect(await (await call(new URL(found.url).pathname)).text()).toContain('recording')
     expect(tunnel.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
       '/cdn-cgi/trace',
       '/cdn-cgi/trace',
@@ -906,7 +940,7 @@ test('[spec: instance-isolation/routing] test saved account, sync again and fetc
     Reflect.deleteProperty(env, 'EXIT_HOME')
     const partial = await (await call('/admin/search?q=song', undefined, '', cookie)).json()
     expect(partial).toMatchObject({ items: [{ source: direct }], tunnelFailures: [id] })
-    expect(await (await call(`/api?t=music&q=song&indexer=${id}`, undefined, key)).json()).toMatchObject({
+    expect(await (await call(`/admin/search?q=song&indexer=${id}`, undefined, '', cookie)).json()).toMatchObject({
       status: 502,
       detail: expect.stringContaining('tunnel'),
     })
@@ -917,14 +951,11 @@ test('[spec: instance-isolation/routing] test saved account, sync again and fetc
 })
 
 test('[spec: instance-isolation/revocation] both original and resolved links expire only on the changed instance', async () => {
-  const { cookie, key } = await fresh()
+  const { cookie } = await fresh()
   const a = await add(cookie)
   const b = await add(cookie)
   Object.assign(env, { EXIT_HOME: { fetch: vi.fn() } })
-  const grant = async (id: string) => {
-    const feed = await (await call(`/api?t=music&q=song&indexer=${id}`, undefined, key)).text()
-    return new URL(feed.match(/enclosure url="([^"]+)"/)?.[1] ?? '').pathname
-  }
+  const grant = async (id: string) => new URL((await consoleItems(cookie, `q=song&indexer=${id}`))[0].url).pathname
   const resolve = (path: string) => call('/admin/tracks', { token: path.slice(4) }, '', cookie)
   const kept = await grant(b)
   for (const modify of [
@@ -1120,11 +1151,12 @@ test('[spec: private-trackers/privacy] omit secrets from output and reject forei
   }
 })
 
-test('[spec: torznab/capabilities] preserve exact selection of original music instance IDs', async () => {
+test('[spec: torznab/capabilities] an exact music instance offers no Torznab search', async () => {
   const caps = await (await call('/api?t=caps&indexer=netease')).text()
-  expect(caps).toContain('<music-search available="yes"')
+  expect(caps).toContain('<music-search available="no"')
+  expect(caps).toContain('<search available="no"')
   const feed = await (await call('/api?t=music&q=Song&indexer=netease')).text()
-  expect(feed).toContain('netease:track:42')
+  expect(feed).not.toContain('<item>')
   expect(provider.qq).not.toHaveBeenCalled()
 })
 
@@ -1200,9 +1232,9 @@ test('[spec: torznab/delivery] one query delivers a public magnet and a private 
       if (kind === 'magnet') expect(result.headers.get('location')).toContain(hash)
       else expect(await result.text()).toBe(torrent)
     }
-    const audio = await (await call('/api?t=music&q=Song', undefined, key)).text()
-    expect(audio).toContain('audio/mpeg')
-    expect(audio).not.toContain('bittorrent')
+    expect(feed).not.toContain('audio/')
+    expect(await (await call('/api?t=music&q=Song', undefined, key)).text()).not.toContain('<item>')
+    expect(provider.qq).not.toHaveBeenCalled()
   } finally {
     upstream.mockRestore()
   }
@@ -1256,13 +1288,15 @@ for (const mode of ['fresh', 'upgrade']) {
         account: 'Music',
         exit: 'home',
       })
-      const feed = await (await call('/api?t=search&q=Big%20Buck%20Bunny&quality=standard', undefined, key)).text()
-      const path = (marker: string) => {
-        const item = feed.split('<item>').find((item) => item.includes(marker))
-        return new URL(item?.match(/enclosure url="([^"]+)"/)?.[1] ?? '').pathname
-      }
-      const audio = path(music + ':track:')
-      const file = path('Big Buck Bunny')
+      const found = (await everyPage('q=Big%20Buck%20Bunny', key)).flatMap((page) => page.items)
+      const recording = found.find((item) => item.source.id === music && item.file?.quality === 'standard')
+      const audio = new URL(recording?.file.url).pathname
+      const torrentItem = found.find((item) => item.title === 'Big Buck Bunny')
+      expect(torrentItem).toMatchObject({ protocol: 'torrent', source: { id: tracker } })
+      const file = new URL(torrentItem?.torrent.torrentUrl).pathname
+      const feed = await (await call('/api?t=search&q=Big%20Buck%20Bunny', undefined, key)).text()
+      expect(feed).toContain('Big Buck Bunny')
+      expect(feed).not.toContain(':track:')
       provider.resolve.mockResolvedValueOnce({
         url: 'https://stream.qqmusic.qq.com/audio',
         headers: {},
@@ -1362,6 +1396,14 @@ test('[spec: cardigann/ratios] pinned NexusPHP and UNIT3D credentials, search, T
     expect(feed).toContain('name="uploadvolumefactor" value="2"')
     const path = new URL(/enclosure url="([^"]+)"/.exec(feed)![1]).pathname
     expect(await (await call(path)).text()).toBe(torrent)
+    // [spec: anynab/releases]
+    const found = (await everyPage('kind=movie&title=Ubuntu', key)).flatMap((page) => page.items)
+    expect(JSON.stringify(found)).not.toMatch(new RegExp(`${token}|download.php|details.php|passkey`))
+    expect(found.find((item) => item.source.id === id)?.torrent).toMatchObject({
+      downloadFactor: ratio,
+      uploadFactor: 2,
+      torrentUrl: expect.any(String),
+    })
   }
 })
 
@@ -1490,11 +1532,9 @@ test('[spec: indexers/toggle] a synced indexer switched off stays off while its 
   expect((await change(cookie, synced.id, false)).status).toBe(200)
   await upload(key, { 'music.163.com': { MUSIC_U: 'refreshed' } })
   expect(await listed(cookie)).toMatchObject([{ id: synced.id, enabled: false, connected: true, sync: key.id }])
-  expect(await (await call(`/api?t=music&q=song&indexer=${synced.id}`, undefined, client)).text()).not.toContain(
-    '<item>',
-  )
+  expect(await recordings('kind=song&q=song', synced.id, client)).toEqual([])
   expect((await change(cookie, synced.id, true)).status).toBe(200)
-  expect(await (await call(`/api?t=music&q=song&indexer=${synced.id}`, undefined, client)).text()).toContain('<item>')
+  expect(await recordings('kind=song&q=song', synced.id, client)).not.toEqual([])
 })
 test('[spec: cookiecloud/refresh] refresh, replace, sign out and adopt existing instances', async () => {
   const cookie = await owner()
@@ -1520,10 +1560,7 @@ test('[spec: cookiecloud/refresh] refresh, replace, sign out and adopt existing 
     sync: key.id,
   })
   await change(cookie, 'qqmusic', true)
-  const grant = async () => {
-    const feed = await (await call('/api?t=music&q=song&quality=standard&indexer=qqmusic')).text()
-    return new URL(feed.match(/enclosure url="([^"]+)"/)?.[1] ?? '').pathname
-  }
+  const grant = async () => (await fileUrl('kind=song&q=song', 'qqmusic', 'standard')).pathname
   const resolve = (path: string) => call('/admin/tracks', { token: path.slice(4) }, '', cookie)
   const first = await grant()
   await upload(key, qq('refreshed'))
@@ -1771,8 +1808,38 @@ test('[spec: native/delivery] aggregate direct trackers, seal private links and 
     const index = files.findIndex((r) => r.status === 200)
     expect(await files[index].text()).toBe(torrent)
     expect(files[1 - index].headers.get('location')).toContain('magnet:?xt=urn:btih:')
+    // [spec: anynab/releases]
+    const before = Date.now()
+    const found = (await everyPage('kind=tv&title=Ubuntu', key)).flatMap((page) => page.items)
+    expect(JSON.stringify(found)).not.toMatch(/private-scene-key|scenehd.org|passkey=/)
+    const scene = found.find((item) => item.title === 'Ubuntu.Private')
+    expect(scene).toMatchObject({
+      protocol: 'torrent',
+      kind: 'tv',
+      source: { id: ids[0], name: expect.any(String) },
+      torrent: { seeders: 12, torrentUrl: expect.stringMatching(/^https:\/\/example\.org\/dl\/bt\./) },
+    })
+    expect(Date.parse(scene?.expiresAt)).toBeGreaterThanOrEqual(before + 899000)
+    expect(await (await call(new URL(scene?.torrent.torrentUrl).pathname)).text()).toBe(torrent)
+    const anime = found.find((item) => item.source.id === ids[1])
+    expect(anime?.torrent).toMatchObject({ magnetUri: 'magnet:?xt=urn:btih:' + hash, infoHash: hash })
+    const again = (await everyPage('kind=tv&title=Ubuntu', key)).flatMap((page) => page.items)
+    expect(again.map((item) => item.id).sort()).toEqual(found.map((item) => item.id).sort())
+    // [spec: anynab/lookup]
+    const lookup = (id: string, credential = key) => anynab(`/releases/${encodeURIComponent(id)}`, credential)
+    const refreshed = (await (await lookup(scene?.id)).json()) as Item
+    expect(refreshed).toMatchObject({ id: scene?.id, protocol: 'torrent', title: 'Ubuntu.Private', kind: 'tv' })
+    expect(refreshed.torrent.torrentUrl).not.toBe(scene?.torrent.torrentUrl)
+    expect(await (await call(new URL(refreshed.torrent.torrentUrl).pathname)).text()).toBe(torrent)
+    expect((await lookup(anime?.id)).status).toBe(200)
+    const cloudOnly = await clientKey(cookie, ['cloudshare'])
+    expect((await lookup(scene?.id, cloudOnly)).status).toBe(404)
     await change(cookie, ids[0], false)
     expect((await call(links[index])).status).toBe(410)
+    expect((await lookup(scene?.id)).status).toBe(404)
+    expect((await call(new URL(refreshed.torrent.torrentUrl).pathname)).status).toBe(410)
+    await change(cookie, ids[1])
+    expect((await lookup(anime?.id)).status).toBe(404)
   } finally {
     upstream.mockRestore()
   }
@@ -1938,7 +2005,7 @@ async function archiveAndBooks(input: RequestInfo | URL) {
   )
 }
 
-test('[spec: torznab/intent] ask only trackers or recording providers compatible with the request', async () => {
+test('[spec: torznab/intent] ask only trackers compatible with the request', async () => {
   const { cookie, key, upstream, save } = await trackers()
   try {
     await save(linux)
@@ -1959,7 +2026,7 @@ test('[spec: torznab/intent] ask only trackers or recording providers compatible
     await request('movie&q=Bunny', ['archive.org'])
     await request('tvsearch&q=Show&season=2&ep=3', ['archive.org'])
     await request('music&album=Live', ['archive.org'])
-    expect(await request('music&artist=Artist&track=Song', [], 1)).toContain('QQ Song')
+    expect(await request('music&artist=Artist&track=Song', ['archive.org'])).not.toContain('QQ Song')
     await request('book&q=Ubuntu&cat=7020', ['ebb.la'])
     await request('search&q=Story&cat=3030', ['ebb.la'])
     for (const query of ['music&album=Album&cat=3030', 'movie&q=Film&cat=5000', 'book&q=Book&cat=2000']) {
@@ -1995,7 +2062,7 @@ test('[spec: torznab/standard-capabilities] a book search reaches audiobooks onl
   }
 })
 
-test('[spec: torznab/batches] a continuation contacts only remaining compatible instances', async () => {
+test('[spec: anynab/pages] a next page contacts only the remaining compatible instances', async () => {
   const { cookie, key, save, upstream } = await trackers()
   try {
     await save(linux)
@@ -2005,24 +2072,30 @@ test('[spec: torznab/batches] a continuation contacts only remaining compatible 
     }
     provider.qq.mockClear()
     upstream.mockClear()
-    const batch = (n: number) => call('/api?t=music&track=Song&quality=standard&batch=' + n, undefined, key)
-    const first = await batch(0)
-    expect(first.headers.get('X-Next-Batch')).toBe('1')
+    const query = 'kind=song&track=Song'
+    const first = await releases(query, key)
+    expect(first.pagination.nextCursor).toBeTruthy()
     expect(provider.qq).toHaveBeenCalledTimes(3)
-    expect((await batch(0)).status).toBe(200)
+    expect((await releases(query, key)).items).toHaveLength(first.items.length)
     expect(provider.qq).toHaveBeenCalledTimes(3)
-    const next = await batch(1)
-    expect(next.headers.has('X-Next-Batch')).toBe(false)
+    const next = await releases(`${query}&cursor=${encodeURIComponent(first.pagination.nextCursor!)}`, key)
+    expect(next.pagination).toEqual({})
     expect(provider.qq).toHaveBeenCalledTimes(4)
     expect(upstream).not.toHaveBeenCalled()
-    const feeds = (await first.text()) + (await next.text())
-    expect(feeds.match(/<item>/g)).toHaveLength(4)
-    for (const id of instances) expect(feeds).toContain(id + ':track:42:standard')
+    const standard = [...first.items, ...next.items].filter((item) => item.file.quality === 'standard')
+    expect(standard.map((item) => item.source.id).sort()).toEqual([...instances].sort())
+    const foreign = await anynab(
+      `/releases?kind=song&track=Other&cursor=${encodeURIComponent(first.pagination.nextCursor!)}`,
+      key,
+    )
+    expect(foreign.status).toBe(400)
+    expect((await anynab('/releases?kind=song&track=Song&cursor=garbage', key)).status).toBe(400)
   } finally {
     upstream.mockRestore()
   }
 })
 
+// [spec: torznab/batches]
 test('[spec: torznab/automatic-order] group contacts by suitability even when public sources were added first', async () => {
   const installation = await privateSetup()
   const { cookie, key, home, work } = installation
@@ -2051,8 +2124,31 @@ test('[spec: torznab/automatic-order] group contacts by suitability even when pu
         expect(response.headers.get('X-Next-Batch')).toBe(batch + 1 < expected.length ? String(batch + 1) : null)
       }
     }
+    // [spec: anynab/pages]
+    const pages = async (query: string, expected: string[]) => {
+      let cursor = ''
+      for (const [page, source] of expected.entries()) {
+        upstream.mockClear()
+        home.fetch.mockClear()
+        work.fetch.mockClear()
+        provider.qq.mockClear()
+        const result = await releases(query + cursor, key)
+        const contacted = [
+          ...upstream.mock.calls.map(([url]) => new URL(String(url)).hostname),
+          ...(home.fetch.mock.calls.length ? ['general'] : []),
+          ...(work.fetch.mock.calls.length ? ['specialist'] : []),
+          ...(provider.qq.mock.calls.length ? ['recording'] : []),
+        ]
+        expect(contacted, `${query} page ${page}`).toEqual([source])
+        expect(!!result.pagination.nextCursor, `${query} page ${page}`).toBe(page + 1 < expected.length)
+        cursor = `&cursor=${encodeURIComponent(result.pagination.nextCursor ?? '')}`
+      }
+    }
     await batches('tvsearch&q=Ubuntu', ['specialist', 'general', 'archive.org'])
-    await batches('music&track=Ubuntu', ['recording', 'general', 'archive.org'])
+    await batches('music&track=Ubuntu', ['general', 'archive.org'])
+    caches.fresh()
+    await pages('kind=song&track=Ubuntu', ['recording', 'general', 'archive.org'])
+    await pages('kind=tv&title=Ubuntu', ['specialist', 'general', 'archive.org'])
     await batches('music&album=Ubuntu', ['general', 'archive.org'])
     await batches('movie&q=Ubuntu', ['archive.org'])
   } finally {
@@ -2060,46 +2156,50 @@ test('[spec: torznab/automatic-order] group contacts by suitability even when pu
   }
 })
 
-test('[spec: torznab/automatic-capabilities] report enabled release kinds and preserve unbatched track searches', async () => {
+test('[spec: torznab/automatic-capabilities] report torrent release kinds and send unbatched track searches to music trackers', async () => {
   const { cookie, key, save, upstream } = await trackers()
   try {
     const kinds = async () => {
       const caps = await (await call('/api?t=caps', undefined, key)).text()
-      return /<routing\b[^>]*\bkinds="([^"]*)"/.exec(caps)?.[1].split(',').sort()
+      expect(caps).not.toMatch(/direct=|protocols=/)
+      return /<routing\b[^>]*\bkinds="([^"]*)"/.exec(caps)?.[1].split(',').filter(Boolean).sort()
     }
     await add(cookie)
-    expect(await kinds()).toEqual(['song'])
+    expect(await kinds()).toEqual([])
     const id = await save(archive)
     upstream.mockClear()
     expect(await kinds()).toEqual(['album', 'ebook', 'movie', 'song', 'tv'])
-    expect(await (await call('/api?t=music&track=Song', undefined, key)).text()).toContain('QQ Song')
-    expect(upstream).not.toHaveBeenCalled()
+    provider.qq.mockClear()
+    expect(await (await call('/api?t=music&track=Song', undefined, key)).text()).not.toContain('QQ Song')
+    expect(provider.qq).not.toHaveBeenCalled()
+    expect(upstream.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual(['archive.org'])
     upstream.mockImplementation(archiveAndBooks)
     const books = await save('bt:Jackett:0:ebookbay')
     expect(await kinds()).toEqual(['album', 'audiobook', 'ebook', 'movie', 'song', 'tv'])
     await change(cookie, books, false)
     await change(cookie, id, false)
-    expect(await kinds()).toEqual(['song'])
+    expect(await kinds()).toEqual([])
   } finally {
     upstream.mockRestore()
   }
 })
 
 test('[spec: torznab/recovery] one probe across concurrent clients, increasing delay and empty recovery', async () => {
+  const cookie = await owner()
   const now = vi.spyOn(Date, 'now')
   let time = Date.now()
   now.mockImplementation(() => time)
   try {
-    const search = () => call('/api?t=music&q=Backoff&source=qqmusic')
+    const search = () => call('/admin/search?q=Backoff&source=qqmusic', undefined, '', cookie)
     provider.qq
       .mockRejectedValueOnce(Error('offline'))
       .mockRejectedValueOnce(Error('offline'))
       .mockRejectedValueOnce(Error('offline'))
     expect((await search()).status).toBe(502)
     expect((await search()).status).toBe(502)
-    const other = await call('/api?t=music&q=Backoff')
-    expect(other.headers.get('X-Failed-Sources')).toBe('qqmusic')
-    expect(await other.text()).toContain('Kuwo Song')
+    const other = await releases('kind=song&q=Backoff')
+    expect(other.failedSources).toEqual(['QQ Music'])
+    expect(other.items.map((item) => item.title).join()).toContain('Kuwo Song')
     expect(provider.qq).toHaveBeenCalledTimes(2)
     time += 30001
     await Promise.all([search(), search()])
@@ -2226,7 +2326,7 @@ test('[spec: telegram/configure] save offline and check reachability independent
   }
 })
 
-test('[spec: telegram/clients] each key limits capabilities and releases even when selecting an exact source', async () => {
+test('[spec: telegram/clients] each key limits manifests and releases even when selecting an exact source', async () => {
   const cookie = await owner()
   const upstream = telegramUpstream()
   try {
@@ -2245,26 +2345,32 @@ test('[spec: telegram/clients] each key limits capabilities and releases even wh
       keys: expect.arrayContaining([expect.objectContaining({ id: shares.slice(0, 10), protocols: ['cloudshare'] })]),
     })
     expect((await call('/admin/keys', { protocols: ['bogus'] }, '', cookie)).status).toBe(400)
-    expect(await get(shares, 'caps')).toContain('<movie-search available="yes"')
-    expect(await get(shares, 'caps')).toContain('<music-search available="no"')
-    expect(await get(shares, 'music&q=Song&indexer=netease')).not.toContain('<item>')
-    const restricted = await get(shares, movie)
-    expect(restricted).toContain(quarkShare)
-    expect(restricted).not.toContain('magnet:')
+    const manifest = async (key: string) => (await (await anynab('/manifest', key)).json()) as Item
+    expect(await manifest(shares)).toMatchObject({ protocols: ['cloudshare'], searches: { movie: expect.any(Array) } })
+    expect((await manifest(shares)).searches.song).toBeUndefined()
+    const restricted = await items(`kind=movie&title=${movieTitle}`, shares)
+    expect(restricted.map((item) => item.share?.url)).toContain(quarkShare)
+    expect(restricted.every((item) => item.protocol === 'cloudshare')).toBe(true)
+    expect(await get(shares, 'caps')).toContain('<movie-search available="no"')
+    expect(await get(shares, movie)).not.toContain('<item>')
+    expect((await manifest(audio)).searches.movie).toBeUndefined()
+    expect(await items(`kind=movie&title=${movieTitle}`, audio)).toEqual([])
     expect(await get(audio, `caps&indexer=${id}`)).toContain('<movie-search available="no"')
     expect(await get(audio, movie)).not.toContain('<item>')
     for (const key of ['client', defaultKey]) {
       const feed = await get(key, movie)
       expect(feed).toContain(magnetLink)
       expect(feed).not.toMatch(/cloudshare|passcode|pan\.quark|alipan/)
-      expect(await get(key, 'music&q=Song&indexer=netease')).toContain('audio/mpeg')
+      const found = await items(`kind=movie&title=${movieTitle}`, key)
+      expect(found.map((item) => item.protocol)).toEqual(['torrent'])
+      expect((await recordings('kind=song&q=Song', 'netease', key)).length).toBeGreaterThan(0)
     }
   } finally {
     upstream.mockRestore()
   }
 })
 
-test('[spec: torznab/protocols] declare served protocols and filter a search by one protocol', async () => {
+async function mixedSources() {
   const { cookie, key } = await fresh()
   const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -2282,61 +2388,73 @@ test('[spec: torznab/protocols] declare served protocols and filter a search by 
     if (url.pathname === '/advancedsearch.php') return Response.json(docs)
     return new Response(torrent)
   })
-  const save = async (platform: string) => {
-    const proof = await call('/admin/indexer-tests', { platform, exit: 'direct' }, '', cookie)
-    expect(proof.status).toBe(200)
-    const saved = await call('/admin/indexers', await proof.json(), '', cookie)
-    expect(saved.status).toBe(201)
-    return ((await saved.json()) as { id: string }).id
-  }
+  const proof = await call('/admin/indexer-tests', { platform: linux, exit: 'direct' }, '', cookie)
+  const saved = await call('/admin/indexers', await proof.json(), '', cookie)
+  expect(saved.status).toBe(201)
+  const music = await add(cookie)
+  const channel = await saveChannel(cookie)
+  const hosts = () =>
+    upstream.mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : String(input)).hostname)
+  return { cookie, key, upstream, hosts, music, channel, tracker: ((await saved.json()) as { id: string }).id }
+}
+
+test('[spec: torznab/torrents-only] capabilities and searches carry only torrents and magnets', async () => {
+  const { cookie, upstream, hosts } = await mixedSources()
   try {
-    await add(cookie)
-    await saveChannel(cookie)
-    await save(linux)
     const allKey = await clientKey(cookie, ['torrent', 'http', 'cloudshare'])
-    const shareKey = await clientKey(cookie, ['cloudshare'])
-    const torrentKey = await clientKey(cookie, ['torrent'])
-    const advertised = async (key: string) => {
-      const caps = await (await call('/api?t=caps', undefined, key)).text()
-      return /<routing\b[^>]*\bprotocols="([^"]*)"/.exec(caps)?.[1]
-    }
-    expect(await advertised(allKey)).toBe('torrent,http,cloudshare')
-    expect(await advertised(shareKey)).toBe('cloudshare')
-    expect(await advertised(torrentKey)).toBe('torrent')
-    expect(await advertised(key)).toBe('torrent,http')
+    const shareKey = await clientKey(cookie, ['cloudshare', 'http'])
+    const caps = await (await call('/api?t=caps', undefined, allKey)).text()
+    const routing = /<routing\b[^>]*>/.exec(caps)?.[0] ?? ''
+    expect(routing).toMatch(/kinds="movie,tv"/)
+    expect(routing).not.toMatch(/protocols=|direct=/)
+    expect(caps).not.toMatch(/quality|provider/)
+    expect(caps).toContain('<music-search available="no"')
     provider.qq.mockClear()
     upstream.mockClear()
-    const shares = await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare`, undefined, allKey)
-    expect(shares.status).toBe(200)
-    const shareXml = await shares.text()
-    expect(shareXml).toContain(quarkShare)
-    expect(shareXml).toContain('www.alipan.com')
-    expect(shareXml).not.toContain('magnet:')
+    const movies = await (await call(`/api?t=movie&q=${movieTitle}`, undefined, allKey)).text()
+    expect(movies).toContain(magnetLink)
+    expect(movies).not.toMatch(/cloudshare|passcode|pan\.quark|alipan|name="protocol"/)
+    expect(hosts()).not.toContain('drive-pc.quark.cn')
+    const everything = await (await call('/api?t=search&q=Ubuntu', undefined, allKey)).text()
+    expect(everything).toContain('<item>')
+    expect(everything).not.toMatch(/audio\/|:track:/)
+    expect(await (await call('/api?t=music&q=Song', undefined, allKey)).text()).not.toContain('<item>')
     expect(provider.qq).not.toHaveBeenCalled()
+    expect((await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare`, undefined, allKey)).status).toBe(200)
     expect(
-      upstream.mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : String(input)).hostname),
-    ).not.toContain('linuxtracker.org')
-    const torrentXml = await (await call(`/api?t=movie&q=${movieTitle}&protocol=torrent`, undefined, allKey)).text()
-    expect(torrentXml).toContain(magnetLink)
-    expect(torrentXml).not.toMatch(/cloudshare|pan\.quark|alipan/)
+      await (await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare`, undefined, allKey)).text(),
+    ).not.toMatch(/pan\.quark|alipan/)
+    expect(await (await call(`/api?t=movie&q=${movieTitle}`, undefined, shareKey)).text()).not.toContain('<item>')
+    expect(await (await call('/api?t=caps', undefined, shareKey)).text()).toContain('<search available="no"')
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: anynab/protocols] releases match both the key and the protocols a client names', async () => {
+  const { cookie, key, upstream, hosts } = await mixedSources()
+  try {
+    const allKey = await clientKey(cookie, ['torrent', 'http', 'cloudshare'])
+    const torrentKey = await clientKey(cookie, ['torrent'])
+    const protocolsOf = async (query: string, key: string) =>
+      [...new Set((await everyPage(query, key)).flatMap((page) => page.items.map((item) => item.protocol)))].sort()
+    expect(await protocolsOf(`kind=movie&title=${movieTitle}`, allKey)).toEqual(['cloudshare', 'torrent'])
     provider.qq.mockClear()
-    const httpXml = await (await call('/api?t=music&q=Song&protocol=http', undefined, allKey)).text()
-    expect(httpXml).toContain('QQ Song')
-    expect(httpXml).toContain('name="protocol" value="http"')
-    expect(httpXml).not.toMatch(/magnet:|cloudshare|pan\.quark/)
-    expect(
-      await (await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare`, undefined, torrentKey)).text(),
-    ).not.toContain('<item>')
-    const ids = (xml: string) => [...xml.matchAll(/<guid[^>]*>([^<]+)<\/guid>/g)].map((m) => m[1]).sort()
-    const first = await (
-      await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare&batch=0`, undefined, allKey)
-    ).text()
-    const second = await (
-      await call(`/api?t=movie&q=${movieTitle}&protocol=cloudshare&batch=0`, undefined, allKey)
-    ).text()
-    expect(ids(first).length).toBeGreaterThan(0)
-    expect(ids(first)).toEqual(ids(second))
-    expect((await call(`/api?t=movie&q=${movieTitle}&protocol=bogus`, undefined, allKey)).status).toBe(400)
+    upstream.mockClear()
+    expect(await protocolsOf(`kind=movie&title=${movieTitle}&protocol=cloudshare`, allKey)).toEqual(['cloudshare'])
+    expect(provider.qq).not.toHaveBeenCalled()
+    expect(hosts()).not.toContain('linuxtracker.org')
+    expect(await protocolsOf(`kind=movie&title=${movieTitle}&protocol=torrent`, allKey)).toEqual(['torrent'])
+    expect(await protocolsOf('kind=song&q=Song&protocol=http', allKey)).toEqual(['http'])
+    upstream.mockClear()
+    expect(await protocolsOf(`kind=movie&title=${movieTitle}&protocol=cloudshare`, torrentKey)).toEqual([])
+    expect(hosts()).toEqual([])
+    expect(await protocolsOf(`kind=movie&title=${movieTitle}&protocol=cloudshare,usenet`, allKey)).toEqual([
+      'cloudshare',
+    ])
+    expect(await protocolsOf(`q=${movieTitle}`, key)).toEqual(['http', 'torrent'])
+    expect(await protocolsOf(`q=${movieTitle}`, allKey)).toEqual(['cloudshare', 'http', 'torrent'])
+    expect((await anynab(`/releases?kind=movie&title=${movieTitle}&protocol=Bogus!`, allKey)).status).toBe(400)
   } finally {
     upstream.mockRestore()
   }
@@ -2348,24 +2466,26 @@ test('[spec: telegram/videos] one post delivers distinct shares and a magnet in 
   try {
     const id = await saveChannel(cookie)
     const key = await clientKey(cookie, ['cloudshare', 'torrent'])
-    const search = async (query: string) => (await call(`/api?t=${query}`, undefined, key)).text()
-    const feed = await search(`movie&q=${movieTitle}`)
-    const items = feed.match(/<item>.*?<\/item>/gs) ?? []
-    expect(items).toHaveLength(3)
-    const quark = items.find((item) => item.includes('name="provider" value="quark"'))
-    expect(quark).toContain(`<link>${quarkShare}</link>`)
-    expect(quark).toContain('name="protocol" value="cloudshare"')
-    expect(quark).toContain('name="passcode" value="a2B3"')
-    expect(quark).not.toContain('<enclosure')
-    const aliyun = items.find((item) => item.includes('name="provider" value="aliyundrive"'))
-    expect(aliyun).toContain('https://www.alipan.com/s/AbC1234DefG')
-    expect(aliyun).not.toContain('passcode')
+    const found = await items(`kind=movie&title=${movieTitle}`, key)
+    expect(found).toHaveLength(3)
+    const quark = found.find((item) => item.share?.provider === 'quark')
+    expect(quark).toMatchObject({ protocol: 'cloudshare', kind: 'movie', share: { url: quarkShare, passcode: 'a2B3' } })
+    expect(quark).not.toHaveProperty('torrent')
+    const aliyun = found.find((item) => item.share?.provider === 'aliyundrive')
+    expect(aliyun?.share.url).toBe('https://www.alipan.com/s/AbC1234DefG')
+    expect(aliyun?.share).not.toHaveProperty('passcode')
+    expect(found.find((item) => item.protocol === 'torrent')?.torrent.magnetUri).toBe(magnetLink)
+    const ids = (list: Item[]) => new Set(list.map((item) => item.id))
+    expect(ids(found).size).toBe(3)
+    expect(ids(await items(`kind=movie&title=${movieTitle}`, key))).toEqual(ids(found))
+    const feed = await (await call(`/api?t=movie&q=${movieTitle}`, undefined, key)).text()
+    expect(feed.match(/<item>/g)).toHaveLength(1)
     expect(feed).toContain(`name="magneturl" value="${magnetLink}"`)
-    const ids = (xml: string) => new Set([...xml.matchAll(/<guid[^>]*>([^<]+)<\/guid>/g)].map((m) => m[1]))
-    expect(ids(feed).size).toBe(3)
-    expect(ids(await search(`movie&q=${movieTitle}`))).toEqual(ids(feed))
-    expect(await search('tvsearch&q=庆余年&season=2&ep=3')).toContain('S02E03')
-    expect(await search('tvsearch&q=庆余年&season=2&ep=4')).not.toContain('<item>')
+    expect(feed).not.toMatch(/pan\.quark|alipan/)
+    expect((await items('kind=tv&title=庆余年&season=2&episode=3', key)).map((item) => item.title).join()).toContain(
+      'S02E03',
+    )
+    expect(await items('kind=tv&title=庆余年&season=2&episode=4', key)).toEqual([])
     const results = await (await call(`/admin/search?q=${movieTitle}&indexer=${id}`, undefined, '', cookie)).json()
     expect(results).toMatchObject({
       items: expect.arrayContaining([
@@ -2385,11 +2505,9 @@ test('[spec: torznab/standard-feed] a Telegram magnet carries the magnet as its 
   try {
     const items =
       (await (await call(`/api?t=movie&q=${movieTitle}`, undefined, key)).text()).match(/<item>.*?<\/item>/gs) ?? []
-    const magnet = items.find((item) => item.includes('name="protocol" value="torrent"'))
-    expect(magnet).toContain(`<enclosure url="${magnetLink}" type="application/x-bittorrent"`)
-    expect(magnet).toContain(`name="magneturl" value="${magnetLink}"`)
-    for (const share of items.filter((item) => item.includes('value="cloudshare"')))
-      expect(share).not.toContain('<enclosure')
+    expect(items).toHaveLength(1)
+    expect(items[0]).toContain(`<enclosure url="${magnetLink}" type="application/x-bittorrent"`)
+    expect(items[0]).toContain(`name="magneturl" value="${magnetLink}"`)
   } finally {
     upstream.mockRestore()
   }
@@ -2402,14 +2520,13 @@ test('[spec: telegram/source-page] shares and magnets name their public post', a
   const upstream = telegramUpstream()
   try {
     const feed = await (await call(`/api?t=movie&q=${movieTitle}`, undefined, key)).text()
-    const items = feed.match(/<item>.*?<\/item>/gs) ?? []
-    expect(items).toHaveLength(3)
-    for (const item of items) expect(item).toContain('<comments>https://t.me/movies/123</comments>')
-    const quark = items.find((item) => item.includes(quarkShare))
-    expect(quark).toContain(`<link>${quarkShare}</link>`)
-    expect(quark).not.toContain('<enclosure')
-    expect(quark).toContain('name="provider" value="quark"')
-    expect(quark).toContain('name="passcode" value="a2B3"')
+    expect(feed).toContain('<comments>https://t.me/movies/123</comments>')
+    const found = await items(`kind=movie&title=${movieTitle}`, key)
+    expect(found).toHaveLength(3)
+    for (const item of found) expect(item.infoUrl).toBe('https://t.me/movies/123')
+    expect(found.find((item) => item.share?.url === quarkShare)).toMatchObject({
+      share: { provider: 'quark', passcode: 'a2B3' },
+    })
   } finally {
     upstream.mockRestore()
   }
@@ -2448,29 +2565,34 @@ test('[spec: telegram/metadata] report verified totals in both feeds and drop st
       }),
   }
   const upstream = telegramUpstream(replies)
+  let quarkId = ''
   const search = async () => {
-    const response = await call(`/api?t=movie&q=${movieTitle}&indexer=${id}&batch=0`, undefined, key)
-    expect(response.status).toBe(200)
-    const items = (await response.text()).match(/<item>.*?<\/item>/gs) ?? []
-    const magnet = items.find((item) => item.includes(magnetLink))
-    expect(magnet).toContain('name="protocol" value="torrent"')
-    expect(magnet).not.toMatch(/<size>|name="(?:size|files|sharename|sharekind|expiresat|verifiedat)"/)
-    const quark = items.find((item) => item.includes(quarkShare))
-    expect(quark).toContain(`<title>${movieTitle} 2160p HDR</title>`)
-    expect(quark).toContain('>quark:abcdef012345</guid>')
-    expect(quark).toContain('name="passcode" value="a2B3"')
-    return quark
+    const found = await items(`kind=movie&title=${movieTitle}`, key)
+    const magnet = found.find((item) => item.torrent?.magnetUri === magnetLink)
+    expect(magnet).toMatchObject({ protocol: 'torrent', source: { id } })
+    expect(Object.keys(magnet ?? {})).not.toContain('size')
+    expect(Object.keys(magnet ?? {})).not.toContain('share')
+    expect(Object.keys(magnet ?? {})).not.toContain('expiresAt')
+    const quark = found.find((item) => item.share?.url === quarkShare)
+    expect(quark).toMatchObject({ title: `${movieTitle} 2160p HDR`, share: { passcode: 'a2B3' } })
+    quarkId ||= quark?.id
+    expect(quark?.id).toBe(quarkId)
+    return quark as Item
   }
   vi.useFakeTimers({ toFake: ['Date'], now })
   try {
     const item = await search()
-    expect(item).toContain('<size>5368709120</size>')
-    expect(item).toContain('name="size" value="5368709120"')
-    expect(item).toContain('name="files" value="1"')
-    expect(item).toContain('name="sharename" value="Movie &amp; Extras"')
-    expect(item).toContain('name="sharekind" value="file"')
-    expect(item).toContain(`name="expiresat" value="${new Date(expiry).toISOString()}"`)
-    expect(item).toContain(`name="verifiedat" value="${new Date(now).toISOString()}"`)
+    expect(item).toMatchObject({
+      size: 5368709120,
+      expiresAt: new Date(expiry).toISOString(),
+      share: {
+        provider: 'quark',
+        files: 1,
+        name: 'Movie & Extras',
+        shareKind: 'file',
+        verifiedAt: new Date(now).toISOString(),
+      },
+    })
     const consoleResponse = await call(`/admin/search?q=${movieTitle}&indexer=${id}`, undefined, '', cookie)
     expect(await consoleResponse.json()).toMatchObject({
       items: expect.arrayContaining([
@@ -2490,8 +2612,10 @@ test('[spec: telegram/metadata] report verified totals in both feeds and drop st
     vi.setSystemTime(now + 2000)
     replies.quarkList = () => Response.json({ status: 200, code: 0, data: { list: [{ fid: 'def' }] } })
     const freshShare = await search()
-    expect(freshShare).toContain(`name="verifiedat" value="${new Date(now + 2000).toISOString()}"`)
-    expect(freshShare).not.toMatch(/<size>|name="(?:size|files|sharename|sharekind|expiresat)"/)
+    expect(freshShare.share.verifiedAt).toBe(new Date(now + 2000).toISOString())
+    expect(freshShare).not.toHaveProperty('size')
+    expect(freshShare).not.toHaveProperty('expiresAt')
+    for (const field of ['files', 'name', 'shareKind']) expect(freshShare.share).not.toHaveProperty(field)
     replies.quarkList = () =>
       Response.json({
         status: 200,
@@ -2499,7 +2623,9 @@ test('[spec: telegram/metadata] report verified totals in both feeds and drop st
         metadata: { _total: 4 },
         data: { list: [{ fid: 'folder', dir: true, file_name: 'Season 1', size: 1234 }] },
       })
-    expect(await search()).not.toMatch(/<size>|name="(?:size|files)"/)
+    const folder = await search()
+    expect(folder).not.toHaveProperty('size')
+    expect(folder.share).not.toHaveProperty('files')
     expect(channel).not.toHaveBeenCalled()
   } finally {
     vi.useRealTimers()
@@ -2531,17 +2657,17 @@ test('[spec: telegram/quality] name a share by the quality of its largest video 
       })
     },
   })
-  const search = async () => {
-    const response = await call(`/api?t=movie&q=Project%20Hail%20Mary&indexer=${id}&batch=0`, undefined, key)
-    expect(response.status).toBe(200)
-    return ((await response.text()).match(/<item>.*?<\/item>/gs) ?? []).find((item) => item.includes(quarkShare))
-  }
+  const search = async () =>
+    (await items('kind=movie&title=Project%20Hail%20Mary', key)).find((item) => item.share?.url === quarkShare)
   try {
-    const named = await search()
-    expect(named).toContain(`<title>${title} 2160p WEB-DL DV H265</title>`)
-    expect(named).toContain('name="filename" value="Project.Hail.Mary.2026.2160p.WEB-DL.DV.H265.mkv"')
+    expect((await search())?.title).toBe(`${title} 2160p WEB-DL DV H265`)
+    const named = await consoleItems(cookie, `q=Project%20Hail%20Mary&indexer=${id}`)
+    expect(named.find((item) => item.url === quarkShare)?.fileName).toBe(
+      'Project.Hail.Mary.2026.2160p.WEB-DL.DV.H265.mkv',
+    )
     list = [{ fid: 'f', file_name: '挽救计划', dir: true, size: 0 }]
-    expect(await search()).toContain(`<title>${title} 1080p BluRay x264</title>`)
+    caches.fresh()
+    expect((await search())?.title).toBe(`${title} 1080p BluRay x264`)
     list = [{ fid: 'd', file_name: '挽救计划.mkv', dir: false, size: 5000000000 }]
     const plain = await call(`/admin/search?q=Project%20Hail%20Mary&indexer=${id}`, undefined, '', cookie)
     expect(await plain.json()).toMatchObject({
@@ -2558,7 +2684,7 @@ test('[spec: telegram/quality] keep the quality a Telegram title already gives',
   expect(withQuality('Movie', 'Movie.mkv')).toBe('Movie')
 })
 
-test('[spec: telegram/drives] carry each verified provider and passcode from Telegram to Torznab', async () => {
+test('[spec: telegram/drives] carry each verified provider and passcode from Telegram to Anynab', async () => {
   const { cookie } = await fresh()
   const drives = [
     ['tianyi', 'https://cloud.189.cn/t/AbC1234DefG', 'aB12'],
@@ -2582,84 +2708,30 @@ test('[spec: telegram/drives] carry each verified provider and passcode from Tel
     const id = await saveChannel(cookie)
     const key = await clientKey(cookie, ['cloudshare'])
     const search = async (credential = key) => {
-      const response = await call(`/api?t=movie&q=${movieTitle}&indexer=${id}`, undefined, credential)
-      expect(response.status).toBe(200)
-      return (await response.text()).match(/<item>.*?<\/item>/gs) ?? []
+      caches.fresh()
+      return items(`kind=movie&title=${movieTitle}`, credential)
     }
     expect(await search(await clientKey(cookie, ['torrent']))).toEqual([])
     expect(check).not.toHaveBeenCalled()
-    const items = await search()
-    expect(items).toHaveLength(drives.length)
+    const found = await search()
+    expect(found).toHaveLength(drives.length)
     expect(check).toHaveBeenCalledTimes(drives.length)
     for (const [name, url, passcode] of drives) {
-      const item = items.find((value) => value.includes(`name="provider" value="${name}"`))
-      expect(item).toContain(`<link>${url}</link>`)
-      expect(item).toContain(`name="passcode" value="${passcode}"`)
-      expect(item).toContain('name="protocol" value="cloudshare"')
-      expect(item).not.toContain('<enclosure')
+      const item = found.find((value) => value.share?.provider === name)
+      expect(item).toMatchObject({ protocol: 'cloudshare', share: { url, passcode } })
+      expect(item).not.toHaveProperty('torrent')
       expect(check.mock.calls.map(([share]) => share)).toContainEqual(
         expect.objectContaining({ provider: name, url, passcode }),
       )
     }
-    const guids = (feed: string[]) => new Set(feed.map((item) => /<guid[^>]*>([^<]+)<\/guid>/.exec(item)?.[1]))
-    expect(guids(items).size).toBe(drives.length)
-    expect(guids(items)).not.toContain(undefined)
-    expect(guids(await search())).toEqual(guids(items))
+    const ids = (list: Item[]) => new Set(list.map((item) => item.id))
+    expect(ids(found).size).toBe(drives.length)
+    expect(ids(found)).not.toContain(undefined)
+    expect(ids(await search())).toEqual(ids(found))
     check.mockResolvedValue(false)
     expect(await search()).toEqual([])
     const consoleResults = await call(`/admin/search?q=${movieTitle}&indexer=${id}`, undefined, '', cookie)
     expect(await consoleResults.json()).toMatchObject({ items: [] })
-  } finally {
-    check.mockRestore()
-    upstream.mockRestore()
-  }
-})
-
-test('[spec: telegram/providers] verify and search only the drives a client wants', async () => {
-  const { cookie } = await fresh()
-  const asked: (string | null)[] = []
-  const upstream = telegramUpstream({
-    channel: (_channel, q) => {
-      asked.push(q)
-      return new Response(`<section class="tgme_channel_history"><div class="tgme_widget_message_text">
-      ${movieTitle} 2160p<br/><a href="https://pan.quark.cn/s/AbC1234DefG">q</a><br/>
-      <a href="https://pan.xunlei.com/s/AbC1234DefG">x</a><br/>
-      <a href="https://115.com/s/AbC1234DefG">115</a><br/>
-      <a href="${magnetLink}">m</a></div></section>`)
-    },
-  })
-  const check = vi.spyOn(shareCheck, 'confirmed').mockResolvedValue({ verifiedAt: new Date().toISOString() })
-  try {
-    const id = await saveChannel(cookie)
-    const key = await clientKey(cookie, ['cloudshare', 'torrent'])
-    const search = async (extra = '') => {
-      asked.length = 0
-      check.mockClear()
-      const response = await call(`/api?t=movie&q=${movieTitle}&indexer=${id}${extra}`, undefined, key)
-      expect(response.status).toBe(200)
-      return (await response.text()).match(/<item>.*?<\/item>/gs) ?? []
-    }
-    const providers = (items: string[]) =>
-      items.flatMap((item) => /name="provider" value="([^"]+)"/.exec(item)?.[1] ?? [])
-    expect(await (await call('/api?t=caps', undefined, key)).text()).toMatch(
-      /<movie-search[^>]*supportedParams="[^"]*provider/,
-    )
-    const all = await search()
-    expect(providers(all).sort()).toEqual(['115', 'quark', 'xunlei'])
-    expect(asked).toEqual([movieTitle])
-    expect(check).toHaveBeenCalledTimes(3)
-    const quark = await search('&provider=quark,nonsense')
-    expect(providers(quark)).toEqual(['quark'])
-    expect(quark.some((item) => item.includes('magnet:'))).toBe(true)
-    expect(check).toHaveBeenCalledTimes(1)
-    expect(check.mock.calls[0][0]).toMatchObject({ provider: 'quark' })
-    expect(asked).toEqual([`${movieTitle} quark`])
-    expect(providers(await search('&provider=nonsense')).sort()).toEqual(['115', 'quark', 'xunlei'])
-    expect(providers(await search('&provider='))).toHaveLength(3)
-    expect(providers(await search('&provider=xunlei,115')).sort()).toEqual(['115', 'xunlei'])
-    expect(asked).toEqual([movieTitle, `${movieTitle} xunlei`])
-    expect(providers(await search('&provider=quark,xunlei,baidu,aliyundrive')).sort()).toEqual(['quark', 'xunlei'])
-    expect(asked).toEqual([movieTitle])
   } finally {
     check.mockRestore()
     upstream.mockRestore()
@@ -2674,18 +2746,16 @@ test('[spec: telegram/reliability] deduplicate before paging and distinguish an 
     await saveChannel(cookie, 'reposts')
     const failed = await saveChannel(cookie, 'timeout')
     const key = await clientKey(cookie, ['cloudshare'])
-    const mixed = await call(`/api?t=movie&q=${movieTitle}`, undefined, key)
-    expect(mixed.headers.get('X-Failed-Sources')).toBe(failed)
-    const xml = await mixed.text()
-    expect(xml.match(/<item>/g)).toHaveLength(2)
-    expect(xml).toContain('total="2"')
-    const page = await call(`/api?t=movie&q=${movieTitle}&limit=1&offset=1`, undefined, key)
-    expect(await page.text()).toContain('offset="1" total="2"')
-    const empty = await call(`/api?t=movie&q=absent&indexer=${healthy}`, undefined, key)
-    expect(empty.status).toBe(200)
-    expect(empty.headers.get('X-Failed-Sources')).toBeNull()
-    expect(await empty.text()).not.toContain('<item>')
-    expect((await call(`/api?t=movie&q=absent&indexer=${failed}`, undefined, key)).status).toBe(502)
+    const mixed = await releases(`kind=movie&title=${movieTitle}`, key)
+    expect(mixed.failedSources).toEqual(['Telegram @timeout'])
+    expect(mixed.items).toHaveLength(2)
+    expect(new Set(mixed.items.map((item) => item.id)).size).toBe(2)
+    const empty = await releases('kind=movie&title=absent', key)
+    expect(empty.items).toEqual([])
+    expect(empty.failedSources).toEqual(['Telegram @timeout'])
+    const cookieFor = await owner()
+    expect((await call(`/admin/search?q=absent&indexer=${healthy}`, undefined, '', cookieFor)).status).toBe(200)
+    expect((await call(`/admin/search?q=absent&indexer=${failed}`, undefined, '', cookieFor)).status).toBe(502)
   } finally {
     upstream.mockRestore()
   }
@@ -2699,11 +2769,7 @@ test('[spec: telegram/verified] recheck listings even when the Telegram search p
   try {
     const id = await saveChannel(cookie)
     const key = await clientKey(cookie, ['cloudshare', 'torrent'])
-    const search = async () => {
-      const response = await call(`/api?t=movie&q=${movieTitle}&indexer=${id}&batch=0`, undefined, key)
-      expect(response.status).toBe(200)
-      return response.text()
-    }
+    const search = async () => JSON.stringify(await items(`kind=movie&title=${movieTitle}`, key))
     expect(await search()).toContain(quarkShare)
     replies.quarkToken = () => Response.json({ status: 200, code: 41008, message: 'locked' })
     const locked = await search()
@@ -2776,22 +2842,21 @@ test('[spec: telegram/coverage] search the entire directory and report channel h
     const disabled = await saveChannel(cookie, 'disabled')
     await change(cookie, disabled, false)
     const key = await clientKey(cookie, ['cloudshare'])
-    const result = await call(`/api?t=movie&q=${movieTitle}`, undefined, key)
-    expect(result.status).toBe(200)
+    const pages = await everyPage(`kind=movie&title=${movieTitle}`, key)
     expect(queried.sort()).toEqual([...channels].sort())
-    const xml = await result.text()
-    expect(xml).toContain(quarkShare)
-    expect(xml).not.toContain('unknown.example')
+    const json = JSON.stringify(pages.map((page) => page.items))
+    expect(json).toContain(quarkShare)
+    expect(json).not.toContain('unknown.example')
     const rows = await listChannels(cookie)
     const unavailable = rows.find((row) => row.platform === `telegram:${failed}`)
-    expect(result.headers.get('X-Failed-Sources')).toBe(unavailable?.id)
+    expect(pages.flatMap((page) => page.failedSources)).toEqual([`Telegram @${failed}`])
     expect(unavailable).toMatchObject({ channelHealth: 'unreachable', enabled: true })
     expect(rows.find((row) => row.id === disabled)?.channelHealth).toBe('unknown')
     expect(rows.filter((row) => row.channelHealth === 'reachable')).toHaveLength(channels.length - 1)
     upstream.mockResolvedValueOnce(telegramPage(failed, ''))
-    const retry = await call(`/api?t=movie&q=retry&indexer=${unavailable?.id}`, undefined, key)
+    const retry = await call(`/admin/search?q=retry&indexer=${unavailable?.id}`, undefined, '', cookie)
     expect(retry.status).toBe(200)
-    expect(await retry.text()).not.toContain('<item>')
+    expect(await retry.json()).toMatchObject({ items: [] })
     expect((await listChannels(cookie)).find((row) => row.id === unavailable?.id)?.channelHealth).toBe('reachable')
   } finally {
     upstream.mockRestore()
@@ -2810,19 +2875,199 @@ test('[spec: telegram/coverage] final failed batch reports failures without inva
   try {
     await addChannels(cookie, channels.slice(0, 6))
     const key = await clientKey(cookie, ['cloudshare'])
-    const search = (batch: number) => call(`/api?t=movie&q=${movieTitle}&batch=${batch}`, undefined, key)
-    const first = await search(0)
-    expect(first.headers.get('X-Next-Batch')).toBe('1')
-    expect(await first.text()).toContain(quarkShare)
+    const query = `kind=movie&title=${movieTitle}`
+    const first = await releases(query, key)
+    expect(first.pagination.nextCursor).toBeTruthy()
+    expect(JSON.stringify(first.items)).toContain(quarkShare)
     offline = true
-    const last = await search(1)
-    expect(last.status).toBe(200)
-    expect(last.headers.has('X-Next-Batch')).toBe(false)
-    expect(await last.text()).not.toContain('<item>')
+    const last = await releases(`${query}&cursor=${encodeURIComponent(first.pagination.nextCursor!)}`, key)
+    expect(last.pagination).toEqual({})
+    expect(last.items).toEqual([])
     const failed = (await listChannels(cookie)).filter((row) => row.channelHealth === 'unreachable')
     expect(failed).toHaveLength(3)
-    expect(last.headers.get('X-Failed-Sources')?.split(',').sort()).toEqual(failed.map((row) => row.id).sort())
+    expect(last.failedSources.sort()).toEqual(failed.map((row) => `Telegram @${row.platform.slice(9)}`).sort())
   } finally {
     upstream.mockRestore()
   }
+})
+
+test('[spec: anynab/manifest] describe protocols and searches for the key, or for every protocol without one', async () => {
+  const cookie = await owner()
+  const upstream = telegramUpstream()
+  try {
+    const manifest = async (key = '') => {
+      const response = await anynab('/manifest', key)
+      expect(response.status).toBe(200)
+      return (await response.json()) as Item
+    }
+    const music = { song: ['q', 'artist', 'track'] }
+    const anonymous = await manifest()
+    expect(anonymous).toMatchObject({
+      id: expect.stringMatching(/^com\.github\.bonaysoft\.nabmux\.[a-z0-9]+$/),
+      name: 'NabMux',
+      apiVersions: ['2026-12-20'],
+      auth: 'bearer',
+      config: [],
+      protocols: ['http'],
+      searches: music,
+      reach: 'aggregator',
+      releaseLookup: true,
+    })
+    expect(Object.keys(anonymous.searches)).toEqual(['song'])
+    await saveChannel(cookie)
+    const video = { movie: ['q', 'title', 'year'], tv: ['q', 'title', 'season', 'episode'] }
+    expect(await manifest()).toMatchObject({ protocols: ['torrent', 'http', 'cloudshare'], searches: video })
+    expect(await manifest('client')).toMatchObject({ protocols: ['torrent', 'http'], searches: { ...video, ...music } })
+    const shares = await manifest(await clientKey(cookie, ['cloudshare']))
+    expect(shares.protocols).toEqual(['cloudshare'])
+    expect(Object.keys(shares.searches).sort()).toEqual(['movie', 'tv'])
+    expect((await manifest(await clientKey(cookie, ['http']))).searches).toEqual(music)
+    expect((await manifest()).id).toBe(anonymous.id)
+    const refused = await anynab('/manifest', 'not-a-key')
+    expect(refused.status).toBe(401)
+    expect(refused.headers.get('www-authenticate')).toBe('Bearer')
+    expect(upstream).not.toHaveBeenCalled()
+    for (const id of ['netease', 'qqmusic', 'kuwo']) await change(cookie, id, false)
+    expect(await manifest('client')).toMatchObject({ protocols: ['torrent'], searches: video })
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: anynab/search-by-kind] each kind reaches only the sources able to supply it', async () => {
+  const { cookie, key, upstream, save } = await trackers()
+  try {
+    await save(linux)
+    await save(archive)
+    await add(cookie)
+    upstream.mockImplementation(archiveAndBooks)
+    await save('bt:Jackett:0:ebookbay')
+    const contacted = async (query: string, recordings = 0) => {
+      upstream.mockClear()
+      provider.qq.mockClear()
+      const found = (await everyPage(query, key)).flatMap((page) => page.items)
+      expect(provider.qq, query).toHaveBeenCalledTimes(recordings)
+      return {
+        hosts: [...new Set(upstream.mock.calls.map(([url]) => new URL(String(url)).hostname))].sort(),
+        kinds: [...new Set(found.map((item) => item.kind))],
+      }
+    }
+    expect((await contacted('kind=movie&title=Bunny&year=2020')).hosts).toEqual(['archive.org'])
+    expect((await contacted('kind=movie&q=Bunny')).kinds).toEqual(['movie'])
+    expect((await contacted('kind=tv&title=Show&season=2&episode=3')).hosts).toEqual(['archive.org'])
+    expect((await contacted('kind=album&artist=Artist&album=Live')).hosts).toEqual(['archive.org'])
+    const song = await contacted('kind=song&artist=Artist&track=Song', 1)
+    expect(song.hosts).toEqual(['archive.org'])
+    expect(song.kinds).toContain('song')
+    expect((await contacted('kind=ebook&title=Story&author=Writer')).hosts).toEqual(['archive.org', 'ebb.la'])
+    expect((await contacted('kind=audiobook&title=Story')).hosts).toEqual(['ebb.la'])
+    expect((await contacted('kind=movie&title=Rabbit&imdbId=tt0000001&tmdbId=1')).hosts).toEqual(['archive.org'])
+    const free = await contacted('q=Bunny', 1)
+    expect(free.hosts).toEqual(['archive.org', 'ebb.la'])
+    expect(free.kinds).toContain('song')
+    expect(free.kinds).not.toContain(undefined)
+    for (const query of ['kind=movie&imdbId=tt0000001', 'title=Bunny', 'imdbId=tt0000001', '', 'kind=film&q=Bunny'])
+      expect((await anynab(`/releases?${query}`, key)).status, query).toBe(400)
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: anynab/releases] recordings and cloud shares carry their typed fields', async () => {
+  const cookie = await owner()
+  const upstream = telegramUpstream()
+  try {
+    const before = Date.now()
+    const qq = (await recordings('kind=song&q=Song', 'qqmusic')).find((item) => item.file.quality === 'standard')
+    expect(qq).toMatchObject({
+      protocol: 'http',
+      kind: 'song',
+      title: 'X, Y - QQ Song [MP3]',
+      source: { id: 'qqmusic', name: 'QQ Music' },
+      file: {
+        url: expect.stringMatching(/^https:\/\/example\.org\/dl\//),
+        contentType: 'audio/mpeg',
+        quality: 'standard',
+        durationMs: 123000,
+      },
+    })
+    expect(Date.parse(qq?.expiresAt)).toBeGreaterThanOrEqual(before + 899000)
+    expect(JSON.stringify(await items('kind=song&q=Song'))).not.toContain('example.org/recording')
+    await saveChannel(cookie)
+    const key = await clientKey(cookie, ['cloudshare'])
+    const shares = await items(`kind=movie&title=${movieTitle}`, key)
+    const quark = shares.find((item) => item.share.provider === 'quark')
+    expect(quark).toMatchObject({
+      protocol: 'cloudshare',
+      kind: 'movie',
+      publishedAt: '2026-01-01T12:00:00.000Z',
+      infoUrl: 'https://t.me/movies/123',
+      source: { name: 'Telegram @movies' },
+      share: { url: quarkShare, passcode: 'a2B3', verifiedAt: expect.any(String) },
+    })
+    expect((await items(`kind=movie&title=${movieTitle}`, key)).map((item) => item.id)).toEqual(
+      shares.map((item) => item.id),
+    )
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: anynab/lookup] a looked-up recording or share comes back with fresh links', async () => {
+  const cookie = await owner()
+  const upstream = telegramUpstream()
+  const lookup = (id: string, key = 'client') => anynab(`/releases/${encodeURIComponent(id)}`, key)
+  try {
+    const [found] = await recordings('kind=song&q=Song', 'netease')
+    const response = await lookup(found.id)
+    expect(response.status).toBe(200)
+    const refreshed = (await response.json()) as Item
+    expect(refreshed).toMatchObject({ id: found.id, title: found.title, file: { quality: found.file.quality } })
+    expect(refreshed.file.url).not.toBe(found.file.url)
+    const token = new URL(refreshed.file.url).pathname.slice(4)
+    expect((await call('/admin/tracks', { token, quality: 'lossless' }, '', cookie)).status).toBe(200)
+    const id = await saveChannel(cookie)
+    const key = await clientKey(cookie, ['cloudshare', 'torrent'])
+    const shares = await items(`kind=movie&title=${movieTitle}`, key)
+    const share = shares.find((item) => item.protocol === 'cloudshare')
+    const magnet = shares.find((item) => item.protocol === 'torrent')
+    expect(await (await lookup(share?.id, key)).json()).toMatchObject({
+      id: share?.id,
+      share: { url: share?.share.url, verifiedAt: expect.any(String) },
+    })
+    expect(await (await lookup(magnet?.id, key)).json()).toMatchObject({ id: magnet?.id, torrent: magnet?.torrent })
+    expect((await lookup(share?.id)).status).toBe(404)
+    expect((await lookup(found.id, key)).status).toBe(404)
+    for (const garbage of ['garbage', `${share?.id}x`, 'a.b']) expect((await lookup(garbage, key)).status).toBe(404)
+    await change(cookie, id, false)
+    expect((await lookup(share?.id, key)).status).toBe(404)
+    await change(cookie, 'netease')
+    expect((await lookup(found.id)).status).toBe(404)
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: anynab/access] only a client key in the header searches, and only known versions are answered', async () => {
+  const cookie = await owner()
+  const [found] = await recordings('kind=song&q=Song', 'netease')
+  for (const path of ['/releases?kind=song&q=Song', `/releases/${encodeURIComponent(found.id)}`]) {
+    const anonymous = await anynab(path, '')
+    expect(anonymous.status, path).toBe(401)
+    expect(anonymous.headers.get('www-authenticate')).toBe('Bearer')
+    expect((await anynab(`${path}${path.includes('?') ? '&' : '?'}apikey=client`, '')).status, path).toBe(401)
+    expect((await anynab(path, 'client', { 'API-Version': '1999-01-01' })).status, path).toBe(400)
+    expect((await anynab(path, 'client', { 'API-Version': '2026-12-20' })).status, path).toBe(200)
+  }
+  expect((await anynab('/manifest', '')).status).toBe(200)
+  expect((await anynab('/manifest', '', { 'API-Version': '1999-01-01' })).status).toBe(400)
+  const key = await clientKey(cookie)
+  expect((await anynab('/releases?kind=song&q=Song', key)).status).toBe(200)
+  await app.request(
+    `${origin}/admin/keys/${key.slice(0, 10)}`,
+    { method: 'DELETE', headers: { Origin: origin, Cookie: cookie } },
+    env,
+  )
+  expect((await anynab('/releases?kind=song&q=Song', key)).status).toBe(401)
+  expect((await anynab('/manifest', key)).status).toBe(401)
 })
