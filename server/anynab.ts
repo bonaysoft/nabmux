@@ -187,6 +187,7 @@ function bounded(make: (terms: string) => State, ...candidates: string[]) {
 const torrentKey = async (release: TrackerRelease) =>
   /[?&]xt=urn:btih:([a-z0-9]+)/i.exec(release.magnet ?? '')?.[1].toLowerCase() ?? (await digest(release.id))
 const postNumber = (details?: string) => Number(/\/(\d{1,12})$/.exec(details ?? '')?.[1] ?? 0)
+const trackSearches = new Set(['netease', 'qqmusic', 'kuwo'])
 const songTerms = (track: { artists: string[]; title: string }) => words(track.artists.join(' '), track.title)
 const formats = { lossless: 'FLAC', exhigh: 'MP3 320', standard: 'MP3' } as const
 const levels = { lossless: 'lossless', exhigh: 'high', standard: 'standard' } as const
@@ -361,7 +362,7 @@ anynab.get('/releases/:releaseId', async (c) => {
   let track: Match['track'] | undefined
   if (found[0] === 'torrent') {
     const [, , , key, terms] = found
-    for (const q of new Set([terms, workTitle(terms)])) {
+    for (const q of new Set([terms, words(...terms.split(/[^\p{L}\p{N}]+/u)), workTitle(terms)])) {
       if (!q || track) continue
       for (const { track: listed } of await search(q))
         if (!track && !('artists' in listed) && !('delivery' in listed) && (await torrentKey(listed)) === key)
@@ -381,7 +382,11 @@ anynab.get('/releases/:releaseId', async (c) => {
   }
   if (found[0] === 'http') {
     const [, , , trackId, quality, terms] = found
-    const listed = (await search(terms)).map((match) => match.track).find((t) => 'artists' in t && t.id === trackId)
+    let listed: Match['track'] | undefined
+    for (const q of [trackSearches.has(row.platform) && `${row.platform}:track:${trackId}`, terms]) {
+      if (!q || listed) continue
+      listed = (await search(q)).map((match) => match.track).find((t) => 'artists' in t && t.id === trackId)
+    }
     const offered: string[] = (listed && 'artists' in listed && listed.qualities) || music(row.platform).qualities
     if (listed && 'artists' in listed) track = { ...listed, qualities: offered.includes(quality) ? [quality] : [] }
   }

@@ -46,7 +46,12 @@ const provider = vi.hoisted(() => ({
 vi.mock('./providers', async (original) => {
   const real = await original<typeof import('./providers')>()
   const searches = new Map([
-    ['netease', async () => [{ id: '42', title: 'Song & <test>', artists: ['Me'] }]],
+    // [spec: anynab/lookup]
+    [
+      'netease',
+      async (_: unknown, q: string) =>
+        q === 'Me Song & <test>' ? [] : [{ id: '42', title: 'Song & <test>', artists: ['Me'] }],
+    ],
     ['qqmusic', provider.qq],
     ['kuwo', provider.kuwo],
     ['audius', provider.audius],
