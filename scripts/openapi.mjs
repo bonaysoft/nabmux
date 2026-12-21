@@ -14,6 +14,7 @@ const reply=(description,content,headers={})=>({description,headers:{'Request-Id
 const problem={type:'object',required:['type','title','status','detail','instance'],properties:{type:string,title:string,status:{type:'integer'},detail:string,instance:string}}
 const errors=(...statuses)=>Object.fromEntries(statuses.map(status=>[status,reply('Request failed',{'application/problem+json':{schema:problem}},status===401?{'WWW-Authenticate':header}:{})]))
 const audio={'audio/*':{},'application/octet-stream':{}}
+const releaseId={type:'string',maxLength:512,description:'Opaque, and the same for the same release across searches.'}
 const integer={type:'integer'},number={type:'number'},time={type:'string',format:'date-time'}
 const apiVersion=param('API-Version',{type:'string',enum:[version]},false,'header')
 const manifest={type:'object',required:['id','name','version','apiVersions','auth','config','protocols','searches','reach','releaseLookup'],properties:{
@@ -22,7 +23,7 @@ const manifest={type:'object',required:['id','name','version','apiVersions','aut
   searches:{type:'object',additionalProperties:{type:'array',items:string}},
   shares:{type:'object',required:['providers'],properties:{providers:{type:'array',items:{type:'object',required:['id','name'],properties:{id:string,name:string}}}}},reach:{const:'aggregator'},releaseLookup:{const:true}}}
 const release={type:'object',required:['id','protocol','title','kind','source'],properties:{
-  id:string,protocol:{type:'string',enum:[...protocols]},title:string,kind:{type:'string',enum:[...kindNames]},size:integer,publishedAt:time,
+  id:releaseId,protocol:{type:'string',enum:[...protocols]},title:string,kind:{type:'string',enum:[...kindNames]},size:integer,publishedAt:time,
   source:{type:'object',required:['id','name'],properties:{id:string,name:string,url:string}},infoUrl:string,expiresAt:time,
   requiresAction:{type:'string',enum:['thanks','comment','login']},
   torrent:{type:'object',properties:{magnetUri:string,torrentUrl:string,infoHash:string,seeders:integer,leechers:integer,grabs:integer,
@@ -69,7 +70,7 @@ const paths={
   '/anynab/releases/{releaseId}':{get:{
     operationId:'getRelease',summary:'Look up one release with fresh links',tags:['Anynab'],
     description:'Returns the release as a search would now, with every field and current values such as seeders and leechers, read again from its source. 404 when the source no longer lists it.',
-    security:[{clientKey:[]}],parameters:[apiVersion,param('releaseId',string,true,'path')],
+    security:[{clientKey:[]}],parameters:[apiVersion,param('releaseId',releaseId,true,'path')],
     responses:{200:reply('Release',{'application/json':{schema:release}}),...errors(400,401,404,502,503)}
   }},
   '/dl/{token}':{get:{

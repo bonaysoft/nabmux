@@ -47,6 +47,14 @@ Feature: Search every release type through Anynab
     And verified cloud shares carry their provider, link, passcode, name, kind, file count and verification time
     And each release names its source and keeps the same identity when the search is repeated
 
+  @anynab/release-id
+  Scenario: A release keeps one short identity
+    Given a tracker release with a long title and a magnet that lists many trackers
+    When a client searches for it twice, and the tracker changes the magnet's trackers and the release's page in between
+    Then every release id is at most 512 characters, and both searches give the release the same id
+    And looking it up by that id returns it under the same id with the links and title the source gives now
+    And the protocol document states that limit for a release's id and for the id a lookup takes
+
   @anynab/sources
   Scenario: Each release names the place it was published
     Given releases found in a Telegram channel, on a tracker and on a music platform

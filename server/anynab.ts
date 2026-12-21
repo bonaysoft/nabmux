@@ -9,11 +9,10 @@ import { music } from './definitions'
 import { localeOf } from './i18n'
 import { instance, publishedAt } from './indexers'
 import { withExit } from './network'
-import type { SearchTrack } from './providers'
 import { type Match, matches, reread, verifiedShare } from './search'
 import { confirmed } from './share-check'
 import { musicCategory } from './source-order'
-import { drives, type TelegramResult } from './telegram'
+import { channelPost, drives } from './telegram'
 import { allProtocols, categories, enabled, type Kind, kindNames, type Query, routedKinds, serves } from './torznab'
 import { torrentLink, trackLink } from './tracks'
 
@@ -164,17 +163,32 @@ function kindOf(codes: number[]): Kind | undefined {
   }
 }
 
-type State =
-  | [
-      'torrent',
-      string,
-      Kind,
-      Pick<TrackerRelease, 'id' | 'title' | 'details' | 'download' | 'magnet' | 'privateMagnet' | 'category' | 'size'>,
-    ]
-  | ['telegram', string, Kind, TelegramResult]
-  | ['http', string, Kind, SearchTrack, Quality]
-type Quality = 'lossless' | 'exhigh' | 'standard'
-const qualities: Quality[] = ['lossless', 'exhigh', 'standard']
+const qualities = ['lossless', 'exhigh', 'standard'] as const
+// [spec: anynab/release-id]
+const state = z.union([
+  z.tuple([z.literal('torrent'), z.string(), z.enum(kindNames), z.string(), z.string()]),
+  z.tuple([z.literal('telegram'), z.string(), z.enum(kindNames), z.number(), z.string()]),
+  z.tuple([z.literal('http'), z.string(), z.enum(kindNames), z.string(), z.enum(qualities), z.string()]),
+])
+type State = z.infer<typeof state>
+const idLimit = 512
+const nonceAndDot = 17
+const tagBytes = 16
+const encodedLength = (bytes: number) => Math.ceil((bytes * 4) / 3)
+const fits = (value: State) =>
+  nonceAndDot + encodedLength(new TextEncoder().encode(JSON.stringify(value)).length + tagBytes) <= idLimit
+function bounded(make: (terms: string) => State, ...candidates: string[]) {
+  for (const terms of candidates) if (fits(make(terms))) return make(terms)
+  const chars = [...(candidates.at(-1) ?? '')]
+  while (chars.length && !fits(make(chars.join('')))) chars.pop()
+  const cut = chars.join('')
+  return make(/\s/.test(cut) ? cut.replace(/\s+\S*$/, '') : cut)
+}
+const torrentKey = async (release: TrackerRelease) =>
+  /[?&]xt=urn:btih:([a-z0-9]+)/i.exec(release.magnet ?? '')?.[1].toLowerCase() ?? (await digest(release.id))
+const postNumber = (details?: string) => Number(/\/(\d{1,12})$/.exec(details ?? '')?.[1] ?? 0)
+const trackSearches = new Set(['netease', 'qqmusic', 'kuwo'])
+const songTerms = (track: { artists: string[]; title: string }) => words(track.artists.join(' '), track.title)
 const formats = { lossless: 'FLAC', exhigh: 'MP3 320', standard: 'MP3' } as const
 const levels = { lossless: 'lossless', exhigh: 'high', standard: 'standard' } as const
 const releaseScope = 'anynab-release'
@@ -195,7 +209,12 @@ async function present(c: C, hit: Match, wanted: Kind | undefined) {
   if ('delivery' in track) {
     const kind = wanted ?? kindOf(track.category)
     if (!kind) return []
-    const id = await seal(c, releaseScope, ['telegram', sourceId, kind, track] satisfies State, true)
+    const id = await seal(
+      c,
+      releaseScope,
+      bounded(() => ['telegram', sourceId, kind, postNumber(track.details), track.id]),
+      true,
+    )
     const common = { id, title: track.title, kind, publishedAt: iso(track.published), source, infoUrl: track.details }
     if (track.delivery === 'magnet')
       return [
@@ -228,11 +247,11 @@ async function present(c: C, hit: Match, wanted: Kind | undefined) {
   if (!('artists' in track)) {
     const kind = wanted ?? kindOf(track.category)
     if (!kind) return []
-    const { id: itemId, title, details, download, magnet, privateMagnet, category, size } = track
-    const stable = { id: itemId, title, details, download, magnet, privateMagnet, category, size }
+    const key = await torrentKey(track)
+    const id = bounded((terms) => ['torrent', sourceId, kind, key, terms], track.title, workTitle(track.title))
     return [
       {
-        id: await seal(c, releaseScope, ['torrent', sourceId, kind, stable] satisfies State, true),
+        id: await seal(c, releaseScope, id, true),
         protocol: 'torrent',
         title: track.title,
         kind,
@@ -263,7 +282,12 @@ async function present(c: C, hit: Match, wanted: Kind | undefined) {
     qualities
       .filter((quality) => offered.includes(quality))
       .map(async (quality) => ({
-        id: await seal(c, releaseScope, ['http', sourceId, 'song', track, quality] satisfies State, true),
+        id: await seal(
+          c,
+          releaseScope,
+          bounded((terms) => ['http', sourceId, 'song', track.id, quality, terms], songTerms(track), track.title),
+          true,
+        ),
         protocol: 'http',
         title: `${[artists, track.title].filter(Boolean).join(' - ')} [${track.verified?.extension.toUpperCase() ?? formats[quality]}]`,
         kind: 'song',
@@ -317,39 +341,58 @@ anynab.get('/releases', async (c) => {
 
 // [spec: anynab/lookup]
 anynab.get('/releases/:releaseId', async (c) => {
-  const state = await open<State>(c, releaseScope, c.req.param('releaseId')).catch(() => {
-    throw new HTTPException(404)
-  })
-  const [type, sourceId, kind, track] = state
+  const releaseId = c.req.param('releaseId')
+  if (releaseId.length > idLimit) throw new HTTPException(404)
+  const parsed = state.safeParse(await open(c, releaseScope, releaseId).catch(() => undefined))
+  if (!parsed.success) throw new HTTPException(404)
+  const found = parsed.data
+  const [, sourceId, kind] = found
   const row = await instance(c, sourceId)
   const protocol: Protocol =
-    type === 'http' ? 'http' : type === 'torrent' || track.delivery === 'magnet' ? 'torrent' : 'cloudshare'
+    found[0] === 'http' ? 'http' : found[0] === 'torrent' || found[4].startsWith('magnet:') ? 'torrent' : 'cloudshare'
   if (row.status !== 'enabled' || !serves(row.platform, protocol) || !allows(c, protocol)) throw new HTTPException(404)
-  const hit: Match = {
+  const hit: Omit<Match, 'track'> = {
     source: row.id,
     platform: row.platform,
     generation: row.generation,
     revision: row.revision,
-    track: track as Match['track'],
   }
-  if (type === 'torrent') {
-    let current: Match | undefined
-    for (const q of new Set([track.title, workTitle(track.title)])) {
-      if (!q) continue
-      const found = await reread(c, row, { mode: 'search', q, cat: [], wholeAlbums: false, protocols: ['torrent'] })
-      current = found.find((hit) => 'id' in hit.track && hit.track.id === track.id)
-      if (current) break
+  const search = (q: string) =>
+    reread(c, row, { mode: 'search', q, cat: [], wholeAlbums: false, protocols: [protocol] })
+  let track: Match['track'] | undefined
+  if (found[0] === 'torrent') {
+    const [, , , key, terms] = found
+    for (const q of new Set([terms, words(...terms.split(/[^\p{L}\p{N}]+/u)), workTitle(terms)])) {
+      if (!q || track) continue
+      const listed: TrackerRelease[] = []
+      for (const { track: item } of await search(q))
+        if (!('artists' in item) && !('delivery' in item) && (await torrentKey(item)) === key) listed.push(item)
+      track = listed.find((item) => item.title.startsWith(terms)) ?? listed[0]
     }
-    if (!current) throw new HTTPException(404)
-    hit.track = current.track
   }
-  if (type === 'telegram' && track.delivery === 'cloudshare') {
-    const share = await withExit(c, row.exit_name, () => confirmed(track, 12000), row.revision)
-    if (!share) throw new HTTPException(404)
-    hit.share = share
+  if (found[0] === 'telegram') {
+    const [, , , post, ref] = found
+    const posts = await withExit(c, row.exit_name, () => channelPost(row.platform, post), row.revision)
+    const listed = posts.find((item) => item.id === ref)
+    if (listed?.delivery === 'cloudshare') {
+      const share = await withExit(c, row.exit_name, () => confirmed(listed, 12000), row.revision)
+      if (!share) throw new HTTPException(404)
+      hit.share = share
+    }
+    track = listed
   }
-  const releases = await present(c, hit, kind)
-  const release = type === 'http' ? releases.find((item) => item.id === c.req.param('releaseId')) : releases[0]
+  if (found[0] === 'http') {
+    const [, , , trackId, quality, terms] = found
+    let listed: Match['track'] | undefined
+    for (const q of [terms, trackSearches.has(row.platform) && `${row.platform}:track:${trackId}`]) {
+      if (!q || listed) continue
+      listed = (await search(q)).map((match) => match.track).find((t) => 'artists' in t && t.id === trackId)
+    }
+    const offered: string[] = (listed && 'artists' in listed && listed.qualities) || music(row.platform).qualities
+    if (listed && 'artists' in listed) track = { ...listed, qualities: offered.includes(quality) ? [quality] : [] }
+  }
+  if (!track) throw new HTTPException(404)
+  const [release] = await present(c, { ...hit, track }, kind)
   if (!release) throw new HTTPException(404)
-  return c.json(release)
+  return c.json({ ...release, id: releaseId })
 })

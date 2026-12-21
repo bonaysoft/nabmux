@@ -17,3 +17,10 @@ test('[spec: anynab/protocol-text] the protocol names no drive and has each addo
     /\| `source` \| The place the release was published, which a person can recognise and visit[^\n]*`\{ "id", "name", "url" \}`[^\n]*no platform prefix/,
   )
 })
+
+test('[spec: anynab/release-id] the protocol caps a release id and the lookup path at 512 characters', () => {
+  expect(document).toMatch(/\| `id` \| An opaque string of at most 512 characters/)
+  expect(document).toMatch(
+    /`GET \/releases\/\{releaseId\}` takes a release's `id`, so `\{releaseId\}` is at most 512 characters/,
+  )
+})
