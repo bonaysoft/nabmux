@@ -39,12 +39,21 @@ Feature: Search every release type through Anynab
     And sources that failed for a page are named while the other results survive
     And a cursor from another search, or an expired one, is refused
 
+  @anynab/providers
+  Scenario: A client takes shares only from the drives it names
+    Given Telegram posts that link shares on several drives and a magnet
+    When a client searches with a comma-separated list of drive providers
+    Then only shares on those drives are verified and returned, and a name NabMux does not know matches no share
+    And magnets and other protocols come back as they would without the list
+    And each channel is asked for the title plus a keyword of each named drive, and also the plain title when a drive has no keyword or torrents are wanted, falling back to the plain title beyond three searches
+    And the manifest lists provider among the search parameters of the kinds that return cloud shares for the key
+
   @anynab/lookup
-  Scenario: Refresh a release's links
+  Scenario: Refresh a release
     Given a release found by an earlier search
     When a client looks it up by its identity
-    Then it receives the same release with fresh links
-    And a release whose source is gone, switched off or not allowed by the key is not found
+    Then it receives every field the search returned, with fresh links and current values such as seeders and leechers read again from the source
+    And a release its source no longer lists, or whose source is gone, switched off or not allowed by the key, is not found
 
   @anynab/access
   Scenario: Only client keys search

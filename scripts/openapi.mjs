@@ -60,12 +60,14 @@ const paths={
       ...['title','artist','album','track','author'].map(k=>param(k,{type:'string',maxLength:160})),
       param('year',{type:'string',pattern:'^[0-9]{1,4}$'}),param('season',{type:'string',pattern:'^[0-9]{1,4}$'}),param('episode',{type:'string',pattern:'^[0-9]{1,4}$'}),
       ...['imdbId','tmdbId','tvdbId','musicbrainzReleaseGroupId','musicbrainzRecordingId','isbn'].map(k=>param(k)),
-      param('protocol',{type:'string',pattern:'^[a-z]+(,[a-z]+)*$'}),param('cursor')],
+      param('protocol',{type:'string',pattern:'^[a-z]+(,[a-z]+)*$'}),
+      param('provider',{type:'string',pattern:'^[a-z0-9]+(,[a-z0-9]+)*$',description:'Comma-separated cloud drive providers. Cloud shares on other drives are left out; releases of other protocols are unaffected.'}),param('cursor')],
     responses:{200:reply('A page of releases',{'application/json':{schema:{type:'object',required:['items','pagination','failedSources'],properties:{
       items:{type:'array',items:release},pagination:{type:'object',properties:{nextCursor:string}},failedSources:{type:'array',items:string}}}}},{Link:header}),...errors(400,401,502,503)}
   }},
   '/anynab/releases/{releaseId}':{get:{
     operationId:'getRelease',summary:'Look up one release with fresh links',tags:['Anynab'],
+    description:'Returns the release as a search would now, with every field and current values such as seeders and leechers, read again from its source. 404 when the source no longer lists it.',
     security:[{clientKey:[]}],parameters:[apiVersion,param('releaseId',string,true,'path')],
     responses:{200:reply('Release',{'application/json':{schema:release}}),...errors(400,401,404,502,503)}
   }},

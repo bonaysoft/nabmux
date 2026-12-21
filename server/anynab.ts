@@ -9,7 +9,7 @@ import { localeOf } from './i18n'
 import { instance, platformName } from './indexers'
 import { withExit } from './network'
 import type { SearchTrack } from './providers'
-import { type Match, matches, verifiedShare } from './search'
+import { type Match, matches, reread, verifiedShare } from './search'
 import { confirmed } from './share-check'
 import { musicCategory } from './source-order'
 import type { TelegramResult } from './telegram'
@@ -29,6 +29,7 @@ const searches: Record<Kind, string[]> = {
 const described = ['title', 'year', 'season', 'episode', 'artist', 'album', 'track', 'author']
 const identifiers = ['imdbId', 'tmdbId', 'tvdbId', 'musicbrainzReleaseGroupId', 'musicbrainzRecordingId', 'isbn']
 const media = [2000, 5000, 3000, 7000]
+const shareKinds: Kind[] = ['movie', 'tv']
 
 export const anynab = new Hono<Env>()
 anynab.use('*', async (c, next) => {
@@ -42,6 +43,7 @@ anynab.get('/manifest', async (c) => {
   const allowed = c.get('protocols') ? allProtocols(c) : [...protocols]
   const { instances } = await enabled(c, { protocols: allowed })
   const kinds = routedKinds(instances.map((row) => ({ platform: row.platform, categories: categories(row.platform) })))
+  const served = allowed.filter((protocol) => instances.some((row) => serves(row.platform, protocol)))
   const instanceId = (await digest(`anynab:${c.env.MASTER_KEY}`))
     .replace(/[^a-z0-9]/gi, '')
     .slice(0, 10)
@@ -55,8 +57,13 @@ anynab.get('/manifest', async (c) => {
     apiVersions: [apiVersion],
     auth: 'bearer',
     config: [],
-    protocols: allowed.filter((protocol) => instances.some((row) => serves(row.platform, protocol))),
-    searches: Object.fromEntries(kinds.map((kind) => [kind, searches[kind]])),
+    protocols: served,
+    searches: Object.fromEntries(
+      kinds.map((kind) => [
+        kind,
+        served.includes('cloudshare') && shareKinds.includes(kind) ? [...searches[kind], 'provider'] : searches[kind],
+      ]),
+    ),
     reach: 'aggregator',
     releaseLookup: true,
   })
@@ -83,14 +90,17 @@ function search(c: C) {
   const year = listed.has('year') ? number(c, 'year', 4) : undefined
   const season = listed.has('season') ? number(c, 'season', 4) : undefined
   const ep = listed.has('episode') ? number(c, 'episode', 4) : undefined
-  const requested = z
-    .string()
-    .regex(/^[a-z]+(,[a-z]+)*$/)
-    .optional()
-    .parse(c.req.query('protocol'))
-    ?.split(',')
+  const list = (key: string) =>
+    z
+      .string()
+      .regex(/^[a-z0-9]+(,[a-z0-9]+)*$/)
+      .optional()
+      .parse(c.req.query(key))
+      ?.split(',')
+  const requested = list('protocol')
+  const providers = list('provider')
   const allowed = allProtocols(c).filter((protocol) => !requested || requested.includes(protocol))
-  const base = { cat: [] as number[], wholeAlbums: false, protocols: allowed }
+  const base = { cat: [] as number[], wholeAlbums: false, protocols: allowed, providers }
   const named = title ?? q
   const query: Query =
     kind === 'movie'
@@ -278,6 +288,13 @@ anynab.get('/releases/:releaseId', async (c) => {
     generation: row.generation,
     revision: row.revision,
     track: track as Match['track'],
+  }
+  if (type === 'torrent') {
+    const current = (
+      await reread(c, row, { mode: 'search', q: track.title, cat: [], wholeAlbums: false, protocols: ['torrent'] })
+    ).find((found) => 'id' in found.track && found.track.id === track.id)
+    if (!current) throw new HTTPException(404)
+    hit.track = current.track
   }
   if (type === 'telegram' && track.delivery === 'cloudshare') {
     const share = await withExit(c, row.exit_name, () => confirmed(track, 12000), row.revision)

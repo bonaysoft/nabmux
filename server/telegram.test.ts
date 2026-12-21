@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { parseChannel, splitYear } from './telegram'
+import { channelQueries, parseChannel, splitYear } from './telegram'
 
 const post = (body: string, q = '庆余年') => parseChannel('<div class="tgme_widget_message_text">' + body + '</div>', q)
 
@@ -92,4 +92,19 @@ test('[spec: telegram/source-page] name the public post only when the page ident
     expect(page(post)[0].details).toBeUndefined()
   }
   expect(page(undefined)).toMatchObject([{ id: 'quark:abcdefgh' }])
+})
+
+test('[spec: anynab/providers] narrow the channel query by drive keyword and fall back to the plain title', () => {
+  expect(channelQueries('庆余年')).toEqual(['庆余年'])
+  expect(channelQueries('庆余年', ['nonsense'])).toEqual(['庆余年'])
+  expect(channelQueries('庆余年', ['quark'])).toEqual(['庆余年 quark'])
+  expect(channelQueries('庆余年', ['quark'], true)).toEqual(['庆余年', '庆余年 quark'])
+  expect(channelQueries('庆余年', ['aliyundrive'])).toEqual(['庆余年 alipan', '庆余年 aliyundrive'])
+  expect(channelQueries('庆余年', ['quark', '115'])).toEqual(['庆余年', '庆余年 quark'])
+  expect(channelQueries('庆余年', ['quark', 'xunlei', 'baidu'])).toEqual([
+    '庆余年 quark',
+    '庆余年 xunlei',
+    '庆余年 baidu',
+  ])
+  expect(channelQueries('庆余年', ['quark', 'xunlei', 'baidu', 'uc'])).toEqual(['庆余年'])
 })

@@ -820,6 +820,16 @@
             "required": false
           },
           {
+            "name": "provider",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(,[a-z0-9]+)*$",
+              "description": "Comma-separated cloud drive providers. Cloud shares on other drives are left out; releases of other protocols are unaffected."
+            },
+            "required": false
+          },
+          {
             "name": "cursor",
             "in": "query",
             "schema": {
@@ -1230,6 +1240,7 @@
         "tags": [
           "Anynab"
         ],
+        "description": "Returns the release as a search would now, with every field and current values such as seeders and leechers, read again from its source. 404 when the source no longer lists it.",
         "security": [
           {
             "clientKey": []

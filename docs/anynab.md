@@ -38,8 +38,8 @@ An error is RFC 9457 `application/problem+json`, and a client acts on its status
   "config": [],
   "protocols": ["torrent", "http", "cloudshare"],
   "searches": {
-    "movie": ["q", "title", "year"],
-    "tv": ["q", "title", "season", "episode"],
+    "movie": ["q", "title", "year", "provider"],
+    "tv": ["q", "title", "season", "episode", "provider"],
     "album": ["q", "artist", "album"],
     "song": ["q", "artist", "track"],
     "ebook": ["q", "title", "author"],
@@ -77,6 +77,7 @@ The manifest depends on the key when the addon gives keys different access, as N
 | `isbn` | The book, as ISBN-13. |
 | `title`, `year`, `season`, `episode`, `artist`, `album`, `track`, `author` | The work described in words, for an addon that cannot search by identifier. |
 | `protocol` | Comma-separated protocols. The answer holds only releases of these. Without it, every protocol the key allows. |
+| `provider` | Comma-separated cloud drive providers, by the names under [Releases](#releases). The answer's `cloudshare` releases are only those on these drives, and releases of other protocols are unaffected, so a client that wants shares alone also sends `protocol=cloudshare`. An addon honours it for the kinds whose `searches` list it, and a client filters shares itself where they do not. |
 | `cursor` | The `pagination.nextCursor` of the previous page. |
 
 A client sends every identifier and descriptive field it knows that the manifest lists for the kind, and the addon uses the most precise it can. The kind is part of the search because the same words name an album and a song, a film and its series, and only the client knows which it wants. An addon never guesses it from the text.
@@ -118,7 +119,7 @@ Every release has these fields, and the fields of its protocol in an object name
 
 A `downloadFactor` of `0` is freeleech, and an `uploadFactor` of `2` double upload credit. A `file.url` is fetched without the addon's key: it carries its own authorization, expires at `expiresAt`, and names the file in `Content-Disposition`. A `cloudshare` provider is the drive the share lives on, one of `quark`, `115`, `aliyundrive`, `baidu`, `123pan`, `tianyi`, `mobile`, `uc`, `xunlei`, `pikpak` and `guangya`, and the addon has confirmed at search time that the share's root listing is readable and not empty.
 
-`GET /releases/{releaseId}` returns one release as `GET /releases` would, with fresh links, or `404` when it is gone. Values that change between searches, such as seeders and leechers, may be absent from it.
+`GET /releases/{releaseId}` returns one release as `GET /releases` would return it now: every field, with fresh links and current values such as seeders and leechers, read again from its source when the addon does not hold them. It answers `404` when the source no longer has the release.
 
 ## What a client trusts
 

@@ -136,9 +136,9 @@ curl -fsS -G -H "Authorization: Bearer $NABMUX_KEY" "$NABMUX_URL/anynab/releases
 ```
 
 - The manifest needs no key. With a key, its `protocols` are the ones that key allows, and `searches` lists, for each kind the enabled sources supply, the parameters NabMux honours. NabMux searches by title, year, season, episode, artist, album, track and author, not by IMDb, TMDB, TVDB, MusicBrainz or ISBN identifiers.
-- Searches and lookups take the key only in `Authorization: Bearer`. `protocol=torrent,http` narrows a search to those protocols within the key's.
+- Searches and lookups take the key only in `Authorization: Bearer`. `protocol=torrent,http` narrows a search to those protocols within the key's, and `provider=quark,115` keeps only the cloud shares on those drives.
 - Pages follow the source order of Torznab batches. Fetch `pagination.nextCursor` only while more results are needed. A cursor lasts 15 minutes. `failedSources` names the sources that failed for that page.
-- Signed links expire at `expiresAt`. `GET /anynab/releases/{id}` returns the release with fresh links, or `404` once its source is gone, switched off or not allowed by the key.
+- Signed links expire at `expiresAt`. `GET /anynab/releases/{id}` reads the release again from its source and returns it with fresh links and current seeders and leechers, or `404` once the source no longer lists it, is switched off or is not allowed by the key.
 
 ## Advanced setup
 
