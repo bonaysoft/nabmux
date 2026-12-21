@@ -1778,7 +1778,9 @@ test('[spec: native/delivery] aggregate direct trackers, seal private links and 
     if (url.hostname !== 'scenehd.org' || url.searchParams.get('passkey') !== passkey) throw Error('Unexpected request')
     if (url.pathname === '/download.php') return new Response(torrent)
     return Response.json([
-      ...(listing.listed ? [{ id: 1, name: 'Ubuntu.Private', category: 5, seeders: listing.seeders }] : []),
+      ...(listing.listed && !decodeURIComponent(url.search).includes('Ubuntu.Private')
+        ? [{ id: 1, name: 'Ubuntu.Private', category: 5, seeders: listing.seeders }]
+        : []),
       { id: 2, name: passkey, category: 5 },
     ])
   })

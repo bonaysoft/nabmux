@@ -143,6 +143,13 @@ const formats = { lossless: 'FLAC', exhigh: 'MP3 320', standard: 'MP3' } as cons
 const levels = { lossless: 'lossless', exhigh: 'high', standard: 'standard' } as const
 const releaseScope = 'anynab-release'
 const infoHash = (uri?: string) => /[?&]xt=urn:btih:([a-f0-9]{40})(?:&|$)/i.exec(uri ?? '')?.[1]?.toLowerCase()
+const workTitle = (title: string) =>
+  title
+    .replace(/[._]+/g, ' ')
+    .replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '')
+    .split(/[([【]|\b(?:19|20)\d{2}\b|\b\d{3,4}p\b|\bS\d{1,2}(?:E\d{1,3})?\b/i)[0]
+    .replace(/[\s-]+$/, '')
+    .trim()
 const iso = (date?: string) => (date && Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : undefined)
 
 async function present(c: C, hit: Match, wanted: Kind | undefined) {
@@ -290,9 +297,13 @@ anynab.get('/releases/:releaseId', async (c) => {
     track: track as Match['track'],
   }
   if (type === 'torrent') {
-    const current = (
-      await reread(c, row, { mode: 'search', q: track.title, cat: [], wholeAlbums: false, protocols: ['torrent'] })
-    ).find((found) => 'id' in found.track && found.track.id === track.id)
+    let current: Match | undefined
+    for (const q of new Set([track.title, workTitle(track.title)])) {
+      if (!q) continue
+      const found = await reread(c, row, { mode: 'search', q, cat: [], wholeAlbums: false, protocols: ['torrent'] })
+      current = found.find((hit) => 'id' in hit.track && hit.track.id === track.id)
+      if (current) break
+    }
     if (!current) throw new HTTPException(404)
     hit.track = current.track
   }
