@@ -10,14 +10,14 @@ Feature: Search public Telegram channels from NabMux
   @telegram/clients
   Scenario: Client delivery choices
     Given the administrator creates a key with a selection of torrent, HTTP audio and cloud share results
-    Then capabilities and searches respect that selection, including explicit indexer searches
+    Then Anynab manifests and searches respect that selection, and Torznab carries the torrents and magnets it allows, including explicit indexer searches
     And existing keys and default new keys receive torrents and audio only
 
   @telegram/videos
   Scenario: Find videos
     When the administrator or a compatible client searches for a movie or series by title
     Then matching public posts yield separate results for distinct shares and magnets
-    And Torznab reports the share provider, link, optional passcode and stable identity without a torrent enclosure
+    And Anynab reports the share provider, link, optional passcode and stable identity, while Torznab carries only the magnets
     And the console offers the share link and identifies its provider
 
   @telegram/reliability
@@ -65,16 +65,6 @@ Feature: Search public Telegram channels from NabMux
     And invalid codes, expired or blocked shares, unknown responses and lookalike domains are excluded
     And the original five providers and magnets keep their existing behavior
 
-  @telegram/providers
-  Scenario: Search only the drives a client wants
-    Given a client sends a comma-separated provider list with a cloud share search
-    When NabMux searches public channels
-    Then only shares on those drives are verified and returned, and unknown names are ignored
-    And each channel is asked for the title plus a keyword of a wanted drive, while posts still match on the title alone
-    And a drive without a reliable keyword, or more than three searches, falls back to the plain title search
-    And torrents and magnets, and a search without the list, keep their existing behavior
-    And capabilities list provider among the supported parameters
-
   @telegram/year
   Scenario: A year in the search
     Given a client searches for "<title> <year>"
@@ -86,7 +76,7 @@ Feature: Search public Telegram channels from NabMux
   @telegram/metadata
   Scenario: Report only verified share metadata
     Given readable cloud shares with full, partial or unavailable metadata
-    When a client searches through Torznab or the console
+    When a client searches through Anynab or the console
     Then results keep their Telegram title, stable identity, link and optional code
     And the share name, size in bytes, file count, kind and expiry are included when established by the provider
     And a fresh verification time is included on every search without mutating cached candidates
@@ -97,7 +87,7 @@ Feature: Search public Telegram channels from NabMux
   Scenario: Name a share's quality from its files
     Given a readable cloud share whose Telegram title gives no resolution, source, HDR or codec
     And its listing holds a video file whose name gives them
-    When a client searches through Torznab or the console
+    When a client searches through Anynab or the console
     Then the result's title gains the quality the largest video file names, after the Telegram title
     And the result reports that file's name
     And quality the Telegram title already gives is kept, and a share whose files name no quality keeps its title
@@ -112,6 +102,6 @@ Feature: Search public Telegram channels from NabMux
   @telegram/source-page
   Scenario: Open the post a result came from
     Given a public channel post that links a cloud share or a magnet
-    When a client searches through Torznab or the console
+    When a client searches through Anynab, Torznab or the console
     Then each result names the public post as its source page, the same way tracker results name their details page
     And a result whose post cannot be identified names no source page

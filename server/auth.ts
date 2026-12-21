@@ -29,12 +29,27 @@ async function key(c: C) {
     ['encrypt', 'decrypt'],
   )
 }
-export async function seal(c: C, scope: string, data: unknown) {
-  const iv = crypto.getRandomValues(new Uint8Array(12))
+export async function seal(c: C, scope: string, data: unknown, stable = false) {
+  const plain = bytes.encode(JSON.stringify(data))
+  const iv = stable
+    ? new Uint8Array(
+        await crypto.subtle.sign(
+          'HMAC',
+          await crypto.subtle.importKey(
+            'raw',
+            await crypto.subtle.digest('SHA-256', bytes.encode(`nonce:${c.env.MASTER_KEY}`)),
+            { name: 'HMAC', hash: 'SHA-256' },
+            false,
+            ['sign'],
+          ),
+          bytes.encode(`${scope}\0${JSON.stringify(data)}`),
+        ),
+      ).slice(0, 12)
+    : crypto.getRandomValues(new Uint8Array(12))
   const body = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: bytes.encode(scope) },
     await key(c),
-    bytes.encode(JSON.stringify(data)),
+    plain,
   )
   return `${base64url.encode(iv)}.${base64url.encode(new Uint8Array(body))}`
 }
@@ -52,8 +67,9 @@ export async function open<T>(c: C, scope: string, value: string): Promise<T> {
     throw new HTTPException(401)
   }
 }
-export async function client(c: C) {
-  const token = c.req.header('Authorization')?.match(/^Bearer (.+)$/)?.[1] || c.req.query('apikey')
+export async function client(c: C, queryKey = true) {
+  const token =
+    c.req.header('Authorization')?.match(/^Bearer (.+)$/)?.[1] || (queryKey ? c.req.query('apikey') : undefined)
   if (!token) throw new HTTPException(401)
   const row = await c.env.DB.prepare('SELECT protocols FROM client_keys WHERE digest=? AND deleted_at IS NULL')
     .bind(await digest(token))
@@ -62,7 +78,8 @@ export async function client(c: C) {
   c.set('protocols', row.protocols.split(','))
 }
 export const protocols = ['torrent', 'http', 'cloudshare'] as const
-export function allows(c: C, protocol: (typeof protocols)[number]) {
+export type Protocol = (typeof protocols)[number]
+export function allows(c: C, protocol: Protocol) {
   return c.get('protocols')?.includes(protocol) ?? c.req.path.startsWith('/admin/')
 }
 const cookie = { httpOnly: true, secure: true, path: '/', sameSite: 'Lax' as const }

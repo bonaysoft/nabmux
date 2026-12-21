@@ -25,7 +25,7 @@ Feature: Choose a music catalogue by its capabilities
     Given a recording found in one catalogue
     When the listener selects a quality
     Then only a download authorized by that catalogue can be retrieved
-    And preview clips, web pages and restricted recordings are excluded from the feed
+    And preview clips, web pages and restricted recordings are excluded from search results
 
   @music-1/evidence
   Scenario: Distinguish an upstream failure from an empty catalogue

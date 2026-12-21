@@ -6,3 +6,6 @@ waivers:
   - rule: cf-workers/preview-database
     paths: ["wrangler.toml"]
     reason: Forks deploy by name with no account IDs. Only preview builds resolve a separate D1 by name before publishing.
+  - rule: project/no-other-documents
+    paths: ["docs/anynab.md"]
+    reason: Anynab is a public protocol that addons written outside this repository implement, so its definition is documentation that is itself the product.

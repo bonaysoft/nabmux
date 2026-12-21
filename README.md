@@ -2,16 +2,16 @@
 
 # NabMux
 
-### One Torznab endpoint for music platforms, BitTorrent trackers and Telegram channels.
+### One indexer for music platforms, BitTorrent trackers and Telegram channels.
 
-Connect each source once. Search it from Lidarr, Sonarr, Radarr, or Prowlarr.<br>
+Connect each source once. Search its torrents from Lidarr, Sonarr, Radarr, or Prowlarr, and every release from an Anynab client.<br>
 Run your own indexer on Cloudflare Workers with a GitHub fork.
 
 [![Check](https://github.com/bonaysoft/nabmux/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/bonaysoft/nabmux/actions/workflows/check.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 [![Runs on Cloudflare Workers](https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 
-[Self-hosting](#self-hosting) · [First search](#first-search) · [Torznab API](#torznab-api) · [Advanced setup](#advanced-setup) · [Contributing](#contributing)
+[Self-hosting](#self-hosting) · [First search](#first-search) · [Torznab API](#torznab-api) · [Anynab API](#anynab-api) · [Advanced setup](#advanced-setup) · [Contributing](#contributing)
 
 </div>
 
@@ -21,8 +21,8 @@ If you use several media apps, adding a new tracker or renewing a session can me
 
 | Source | What clients receive |
 | --- | --- |
-| Music platforms including NetEase Cloud Music, QQ Music, and Kuwo | Full recordings at the qualities your account can access. See the [provider checks](spec/delivery.md#music-source-checks). |
-| Public Telegram channels | Magnet links and, for opted-in clients, cloud share pages and access codes. |
+| Music platforms including NetEase Cloud Music, QQ Music, and Kuwo | Full recordings at the qualities your account can access, through Anynab. See the [provider checks](spec/delivery.md#music-source-checks). |
+| Public Telegram channels | Magnet links and, for opted-in Anynab clients, cloud share pages and access codes. |
 | Public trackers | Torrent files or magnet links from built-in tracker definitions and adapters. |
 | Private and semi-private trackers | Short-lived download links and traffic multipliers when supplied by the tracker. |
 
@@ -99,15 +99,13 @@ NabMux searches the public web results page for each channel. It rechecks share 
 
 PikPak needs a file listing in the public share page. Xunlei uses two HTTP requests through the channel’s configured exit to obtain a guest token and read the share directory. An interactive challenge stops verification. All providers share a 12-second verification budget per search after channel retrieval.
 
-The item title and publication date come from Telegram. Share attributes include `verifiedat` and, when available, `sharename`, `sharekind` (file, folder or collection), `size` in bytes, `files` and `expiresat`. Times use ISO 8601 UTC. The size also appears in the RSS `size` element. Unknown values are omitted. A folder can have a name without a known total size or file count.
+Magnets from channels reach both Torznab and Anynab. Cloud shares reach only [Anynab](#anynab-api), as `cloudshare` releases whose title and publication date come from Telegram and whose share details come from the provider's listing. A folder can have a name without a known total size or file count. Each release names the Telegram post it came from when the channel page identifies it.
 
-In **Clients**, create a dedicated key and select **Cloud shares** only for applications that understand share pages. Existing keys and default new keys allow torrents and HTTP audio. To change a client's selection, issue a new key and revoke its previous one.
-
-Use the same Torznab address and search modes. For a share, read `link`, `guid` and the Torznab attributes `protocol=cloudshare`, `provider` (quark, 115, aliyundrive, baidu, 123pan, tianyi, mobile, uc, xunlei, pikpak or guangya) and optional `passcode`. These attributes extend the feed. There is no torrent enclosure. Keep access codes out of logs. The client checks file selection and transfer permissions again at import time. Magnets carry `protocol=torrent`, `magneturl` and the magnet as their enclosure. Both name the Telegram post they came from in `comments` when the channel page identifies it. Use the GUID to merge repeated results across batches.
+In **Clients**, create a dedicated key and select **Cloud shares** only for applications that understand share pages. Existing keys and default new keys allow torrents and HTTP audio. To change a client's selection, issue a new key and revoke its previous one. Keep access codes out of logs. The client checks file selection and transfer permissions again at import time.
 
 ## Torznab API
 
-Set `NABMUX_URL` to the HTTPS origin without a trailing slash and `NABMUX_KEY` to a client key. Check capabilities before running a search.
+Torznab returns torrents and magnets only. Set `NABMUX_URL` to the HTTPS origin without a trailing slash and `NABMUX_KEY` to a client key. Check capabilities before running a search.
 
 ```sh
 curl -fsS -H "Authorization: Bearer $NABMUX_KEY" "$NABMUX_URL/api?t=caps"
@@ -117,15 +115,30 @@ curl -fsS -G -H "Authorization: Bearer $NABMUX_KEY" "$NABMUX_URL/api" \
 
 Clients can also send `apikey` in the query string. Redact it from logs. Never forward a client key to a download URL.
 
-- Use `t=music`, `t=movie`, `t=tvsearch` or `t=book` for a specific media type. TV searches accept `season` and `ep`. Music searches accept `source`, and `quality` when recording catalogues are enabled. Book searches return ebooks, or audiobooks with `cat=3030`. The standard search modes and categories in capabilities agree with the routing `kinds`.
-- With `<routing version="1" .../>` in capabilities, use `t=music&artist=Radiohead&album=OK+Computer` for whole releases on music trackers or `t=music&artist=Radiohead&track=Airbag` for recordings. Use `t=book` for ebooks and `t=search&cat=3030` for audiobooks.
-- For automatic selection start at `batch=0` and follow `X-Next-Batch` only while more results are needed. The routing element lists enabled release kinds in `kinds`, indicates recording catalogues with `direct="yes"`, and names the served protocols in `protocols`. Each batch searches at most three peers. Track searches start with recording catalogues. Subsequent batches search specialist private trackers, general private trackers and finally public trackers. Creation order breaks ties. Batched searches reuse results for 15 seconds within a Worker isolate. After two consecutive failures all searches skip that source for 30 seconds. One request tests recovery when due. Repeated failures double the wait up to 30 minutes. Omit `batch` for a fresh search. Unbatched track queries only contact recording catalogues.
+- Use `t=music`, `t=movie`, `t=tvsearch` or `t=book` for a specific media type. TV searches accept `season` and `ep`. Book searches return ebooks, or audiobooks with `cat=3030`. The standard search modes and categories in capabilities agree with the routing `kinds`.
+- With `<routing version="1" .../>` in capabilities, use `t=music&artist=Radiohead&album=OK+Computer` for whole releases on music trackers or `t=music&artist=Radiohead&track=Airbag` for a song. Use `t=book` for ebooks and `t=search&cat=3030` for audiobooks.
+- For automatic selection start at `batch=0` and follow `X-Next-Batch` only while more results are needed. The routing element lists enabled release kinds in `kinds` and the batch size in `batchSize`. Each batch searches at most three peers. Batches search specialist private trackers, general private trackers and finally public trackers. Creation order breaks ties. Batched searches reuse results for 15 seconds within a Worker isolate. After two consecutive failures all searches skip that source for 30 seconds. One request tests recovery when due. Repeated failures double the wait up to 30 minutes. Omit `batch` for a fresh search of every compatible source.
 - Filter by `indexer` or comma-separated `cat` IDs. Pagination uses `offset` and `limit` (100 by default, up to 300). Results alternate between sources while preserving each source's order.
-- Set `protocol=torrent`, `protocol=http` or `protocol=cloudshare` to receive only items of that protocol. A share search (`protocol=cloudshare`) returns only share items and queries no torrent or music source. A key that does not allow a protocol receives none of its results and the routing element does not advertise it.
+- A key that does not allow torrents receives no results.
 - Check `X-Failed-Sources` for partial failures. If every source fails, the request fails.
-- Follow the enclosure URL for audio or torrents. Signed links expire after 15 minutes and can be revoked sooner. Search again for a new link. Public results may also include `magneturl`.
+- Follow the enclosure URL for torrents. Signed links expire after 15 minutes and can be revoked sooner. Search again for a new link. Public results may also include `magneturl`.
 
 See the [OpenAPI contract](docs/index-protocol.json) for request parameters, response types, and error codes.
+
+## Anynab API
+
+[Anynab](docs/anynab.md) is a JSON protocol for any release source. NabMux serves it at `$NABMUX_URL/anynab`, over the same sources and keys as Torznab, with every release a key allows: torrents and magnets, recordings as signed HTTP files, and verified cloud shares. A client that speaks Anynab adds NabMux once, there.
+
+```sh
+curl -fsS "$NABMUX_URL/anynab/manifest"
+curl -fsS -G -H "Authorization: Bearer $NABMUX_KEY" "$NABMUX_URL/anynab/releases" \
+  --data-urlencode 'kind=song' --data-urlencode 'artist=Radiohead' --data-urlencode 'track=Airbag'
+```
+
+- The manifest needs no key. With a key, its `protocols` are the ones that key allows, and `searches` lists, for each kind the enabled sources supply, the parameters NabMux honours. NabMux searches by title, year, season, episode, artist, album, track and author, not by IMDb, TMDB, TVDB, MusicBrainz or ISBN identifiers.
+- Searches and lookups take the key only in `Authorization: Bearer`. `protocol=torrent,http` narrows a search to those protocols within the key's.
+- Pages follow the source order of Torznab batches. Fetch `pagination.nextCursor` only while more results are needed. A cursor lasts 15 minutes. `failedSources` names the sources that failed for that page.
+- Signed links expire at `expiresAt`. `GET /anynab/releases/{id}` returns the release with fresh links, or `404` once its source is gone, switched off or not allowed by the key.
 
 ## Advanced setup
 
@@ -194,7 +207,7 @@ pnpm build
 pnpm dev
 ```
 
-Run `pnpm verify` before submitting changes. Run `pnpm contract` after a Torznab change and review the generated OpenAPI diff. Report bugs with a source ID, steps to reproduce, and expected results. Remove cookies, keys, signed URLs, and private torrents from reports.
+Run `pnpm verify` before submitting changes. Run `pnpm contract` after a Torznab or Anynab change and review the generated OpenAPI diff. Report bugs with a source ID, steps to reproduce, and expected results. Remove cookies, keys, signed URLs, and private torrents from reports.
 
 [Product scope](spec/README.md) · [Behavior scenarios](spec/features/) · [Architecture decisions](docs/adr/) · [Release checks](spec/delivery.md)
 

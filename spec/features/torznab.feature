@@ -12,11 +12,11 @@ Feature: Search enabled indexers from one client endpoint
     Then only matching releases appear in stable pages without querying incompatible sources
 
   @torznab/delivery
-  Scenario: A client can collect authorized results
+  Scenario: A client can collect authorized torrents
     Given public and controlled private trackers and music catalogues
-    When an independent client searches both trackers and a music client requests a recording
+    When an independent client searches through Torznab
     Then a BitTorrent client can parse the authorized releases without adding downloads
-    And the recording remains downloadable separately
+    And no recording appears in the feed
 
   @torznab/diagnostics
   Scenario: Administrators understand results and access failures
@@ -27,7 +27,7 @@ Feature: Search enabled indexers from one client endpoint
 
   @torznab/intent
   Scenario: Search only sources able to supply the requested release
-    Given film, series, music tracker, recording, ebook and audiobook sources
+    Given film, series, music tracker, ebook and audiobook sources
     When a client asks for one kind or incompatible categories
     Then only compatible sources are contacted and an impossible search returns no items
 
@@ -48,8 +48,8 @@ Feature: Search enabled indexers from one client endpoint
   @torznab/automatic-order
   Scenario: Search the most suitable sources first without operator choices
     Given recording catalogues, specialist and general private trackers and public trackers added in any order
-    When a client searches in batches
-    Then a song starts with recording catalogues and may continue to music trackers
+    When a client searches in Torznab batches or Anynab pages
+    Then a song starts with recording catalogues on Anynab and continues to music trackers
     And other releases start with specialist private trackers before general private and public trackers
     And a batch never mixes those groups or includes a source unable to serve the requested type
 
@@ -57,16 +57,16 @@ Feature: Search enabled indexers from one client endpoint
   Scenario: A client can skip unsupported searches
     Given enabled sources with different capabilities
     When a client reads capabilities
-    Then it can tell which of movie, series, song, album, ebook and audiobook are available
-    And a client asking for a single recording without batching still receives recordings only
+    Then it can tell which of movie, series, song, album, ebook and audiobook its torrent sources supply
+    And a song search reaches music trackers with or without batches
 
-  @torznab/protocols
-  Scenario: A client searches one protocol at a time
-    Given enabled torrent, music and Telegram sources
-    When a client reads capabilities and searches with one protocol parameter
-    Then capabilities list only the protocols the key and enabled sources allow
-    And each search returns only items of that protocol and contacts no source that cannot serve it
-    And a key that does not allow a protocol receives none of its results
+  @torznab/torrents-only
+  Scenario: Torznab carries torrents only
+    Given enabled torrent, music and Telegram sources and a key that allows every protocol
+    When a client reads capabilities and searches through Torznab
+    Then capabilities describe only the kinds and batches of torrent sources
+    And searches return only torrents and magnets and contact no music platform
+    And a key that does not allow torrents receives no results
 
   @torznab/recovery
   Scenario: A failing source rests while other sources stay searchable
@@ -77,10 +77,10 @@ Feature: Search enabled indexers from one client endpoint
 
   @torznab/standard-capabilities
   Scenario: A client reading only standard capabilities reaches the same conclusion
-    Given any combination of enabled film, series, recording, music tracker, ebook, audiobook and Telegram sources
+    Given any combination of enabled film, series, music tracker, ebook, audiobook and Telegram sources
     When a client reads the standard search modes and categories instead of the routing kinds
     Then movie and series searches are available exactly when movies and series are routed
-    And music search is available exactly when songs or albums are routed, offering quality only for recordings
+    And music search is available exactly when songs or albums are routed
     And book search is available exactly when ebooks or audiobooks are routed, with the Audiobook category listed only for audiobooks
     And a book search in the Audiobook category reaches audiobook sources, while a book search without categories still asks for ebooks only
 

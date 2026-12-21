@@ -41,6 +41,8 @@ export function Clients({ endpoint }: { endpoint: string }) {
         </CardHeader>
         <CardContent className="grid gap-4">
           <CopyField label={t.torznab} value={endpoint} />
+          <CopyField label={t.anynab} value={new URL('/anynab', endpoint).href} />
+          <p className="text-muted-foreground text-xs">{t.anynabHint}</p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="text-muted-foreground text-xs">

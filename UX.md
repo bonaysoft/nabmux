@@ -12,7 +12,7 @@ Trackers with browser sessions use CookieCloud. API trackers ask for the keys th
 
 Search queries every enabled indexer, or one chosen indexer, and shows music, torrent and cloud share results in one list, told apart by icon and by what each row offers. Cloud shares show the provider, any access code and a link that opens in a new tab. Quality applies to music results only and appears only when a music indexer is in scope.
 
-Clients keeps the Torznab address visible, shows what each common media client enters, and lists access keys by ID, allowed results and creation time. On creation, torrents and HTTP audio are selected by default. Choose cloud shares only for clients that support them. A new key is shown only in its creation dialog.
+Clients keeps the Torznab and Anynab addresses visible, says that only Anynab carries HTTP audio and cloud shares, shows what each common media client enters, and lists access keys by ID, allowed results and creation time. On creation, torrents and HTTP audio are selected by default. Choose cloud shares only for clients that support them. A new key is shown only in its creation dialog.
 
 Settings holds browser sync keys, the available network exits and the signed-in account. A new sync key's password is shown only in its creation dialog.
 

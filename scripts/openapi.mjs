@@ -5,6 +5,8 @@ import {runnerImport} from 'vite'
 const {module:{default:app}}=await runnerImport('./server/worker.ts',{configFile:false,envDir:false})
 const {module:{sourceId}}=await runnerImport('./server/torznab.ts',{configFile:false,envDir:false})
 const {module:{protocols}}=await runnerImport('./server/auth.ts',{configFile:false,envDir:false})
+const {module:{kindNames}}=await runnerImport('./server/torznab.ts',{configFile:false,envDir:false})
+const {module:{apiVersion:version}}=await runnerImport('./server/anynab.ts',{configFile:false,envDir:false})
 const string={type:'string'}
 const param=(name,schema=string,required=false,location='query')=>({name,in:location,schema,required})
 const header={schema:string}
@@ -12,11 +14,27 @@ const reply=(description,content,headers={})=>({description,headers:{'Request-Id
 const problem={type:'object',required:['type','title','status','detail','instance'],properties:{type:string,title:string,status:{type:'integer'},detail:string,instance:string}}
 const errors=(...statuses)=>Object.fromEntries(statuses.map(status=>[status,reply('Request failed',{'application/problem+json':{schema:problem}},status===401?{'WWW-Authenticate':header}:{})]))
 const audio={'audio/*':{},'application/octet-stream':{}}
+const integer={type:'integer'},number={type:'number'},time={type:'string',format:'date-time'}
+const apiVersion=param('API-Version',{type:'string',enum:[version]},false,'header')
+const manifest={type:'object',required:['id','name','version','apiVersions','auth','config','protocols','searches','reach','releaseLookup'],properties:{
+  id:string,name:string,version:string,description:string,homepage:string,apiVersions:{type:'array',items:string},auth:{const:'bearer'},
+  config:{type:'array',maxItems:0},protocols:{type:'array',items:{type:'string',enum:[...protocols]}},
+  searches:{type:'object',additionalProperties:{type:'array',items:string}},reach:{const:'aggregator'},releaseLookup:{const:true}}}
+const release={type:'object',required:['id','protocol','title','kind','source'],properties:{
+  id:string,protocol:{type:'string',enum:[...protocols]},title:string,kind:{type:'string',enum:[...kindNames]},size:integer,publishedAt:time,
+  source:{type:'object',required:['id','name'],properties:{id:string,name:string}},infoUrl:string,expiresAt:time,
+  requiresAction:{type:'string',enum:['thanks','comment','login']},
+  torrent:{type:'object',properties:{magnetUri:string,torrentUrl:string,infoHash:string,seeders:integer,leechers:integer,grabs:integer,
+    downloadFactor:number,uploadFactor:number,minimumRatio:number,minimumSeedSeconds:integer}},
+  file:{type:'object',required:['url','contentType','quality'],properties:{url:string,contentType:string,fileName:string,
+    quality:{type:'string',enum:['lossless','high','standard']},durationMs:integer}},
+  share:{type:'object',required:['provider','url','verifiedAt'],properties:{provider:string,url:string,passcode:string,name:string,
+    shareKind:{type:'string',enum:['file','folder','collection']},files:integer,verifiedAt:time}}}}
 const downloadHeaders={'Content-Disposition':header,'Content-Length':{schema:{type:'integer'}},'Accept-Ranges':header}
 const paths={
   '/api':{get:{
-    operationId:'getFeed',summary:'Discover capabilities or search for music, torrents and cloud shares',tags:['Torznab'],
-    description:'t=caps advertises enabled capabilities by instance. t=movie and t=tvsearch filter titles with q within the requested categories. Only tvsearch accepts season and ep. Use t=music or t=search with q or a combination of artist, album and track (1–160 characters). source filters by platform or UUID. indexer selects an exact saved ID. t=search includes public, semi-private and private trackers. Authenticated tracker results omit upstream URLs and magnets. Sign in again on the indexer if its session expires. cat accepts comma-separated Torznab category IDs. Torrent items carry available details, date, byte size, categories, seeders, leechers and magneturl. Optional downloadvolumefactor and uploadvolumefactor attributes give traffic multipliers. A download factor of 0 means freeleech and an upload factor of 2 means double upload credit. t=music with album and no track requests whole releases from music trackers, otherwise it requests recordings. Use t=book for ebooks and t=search with cat=3030 for audiobooks. Routing v1 lists enabled release kinds in kinds, recording availability in direct, and the served protocols in protocols. A protocol query parameter returns only items of that protocol. Start at batch=0 for up to three peers per group. Track searches can continue from direct recordings to music trackers. Specialist private trackers precede general private and public sources. Follow X-Next-Batch until absent. Omit batch for a fresh search with recording-only track results. Cooling sources are skipped. Client keys select torrent, http and cloudshare delivery. Public Telegram channels support search, movie and tvsearch. For protocol=cloudshare, link is a share page with provider and optional passcode attributes and no enclosure. The provider must confirm a nonempty public listing at search time. Unverified shares are omitted. Treat the passcode as confidential. Deduplicate by guid across batches. For magnets use magneturl. For files follow enclosure.url. A requiresaction attribute (thanks, comment, login) indicates interactive administrator confirmation. A partial response names failed catalogues in X-Failed-Sources.',
+    operationId:'getFeed',summary:'Discover capabilities or search for torrents',tags:['Torznab'],
+    description:'Returns torrents and magnets only; recordings and cloud shares are served by Anynab. t=caps advertises enabled capabilities by instance. t=movie and t=tvsearch filter titles with q within the requested categories. Only tvsearch accepts season and ep. Use t=music or t=search with q or a combination of artist, album and track (1–160 characters). source filters by platform or UUID. indexer selects an exact saved ID. t=search includes public, semi-private and private trackers and public Telegram channels. Authenticated tracker results omit upstream URLs and magnets. Sign in again on the indexer if its session expires. cat accepts comma-separated Torznab category IDs. Items carry available details, date, byte size, categories, seeders, leechers and magneturl. Optional downloadvolumefactor and uploadvolumefactor attributes give traffic multipliers. A download factor of 0 means freeleech and an upload factor of 2 means double upload credit. t=music with album and no track requests whole releases from music trackers, with a track it requests songs from music trackers. Use t=book for ebooks and t=search with cat=3030 for audiobooks. Routing v1 lists enabled release kinds in kinds and the batch size in batchSize. Start at batch=0 for up to three peers per group. Specialist private trackers precede general private and public sources. Follow X-Next-Batch until absent. Omit batch for a fresh search. Cooling sources are skipped. A key that does not allow torrents receives no items. Deduplicate by guid across batches. For magnets use magneturl. A requiresaction attribute (thanks, comment, login) indicates interactive administrator confirmation. A partial response names failed catalogues in X-Failed-Sources.',
     security:[{clientKey:[]},{queryKey:[]}],
     parameters:[
       param('t',{type:'string',enum:['caps','music','search','movie','tvsearch','book']},true),
@@ -24,11 +42,32 @@ const paths={
       param('source',{oneOf:[{type:'string',enum:sourceId.options},{type:'string',format:'uuid'}]}),
       ...['season','ep'].map(k=>param(k,{type:'string',pattern:'^[0-9]{1,4}$'})),
       param('indexer',{oneOf:[{type:'string',enum:sourceId.options},{type:'string',format:'uuid'}]}),param('cat',{type:'string',pattern:'^[0-9]{4}(,[0-9]{4}){0,30}$'}),
-      param('quality',{type:'string',enum:['standard','exhigh','lossless']}),
-      param('protocol',{type:'string',enum:[...protocols]}),
       param('batch',{type:'integer',minimum:0,maximum:10000}),param('offset',{type:'integer',minimum:0,default:0}),param('limit',{type:'integer',minimum:1,maximum:300,default:100})
     ],
     responses:{200:reply('Capabilities or releases',{'application/xml':{schema:string},'application/rss+xml':{schema:string}},{'X-Next-Batch':header,'X-Failed-Sources':header}),...errors(400,401,409,502,503)}
+  }},
+  '/anynab/manifest':{get:{
+    operationId:'getManifest',summary:'Describe the Anynab addon',tags:['Anynab'],
+    description:'Needs no key. With a key, protocols are those the key allows and the enabled sources serve, and searches lists the parameters honoured for each kind the enabled sources supply.',
+    security:[{},{clientKey:[]}],parameters:[apiVersion],
+    responses:{200:reply('Manifest',{'application/json':{schema:manifest}}),...errors(400,401)}
+  }},
+  '/anynab/releases':{get:{
+    operationId:'listReleases',summary:'Search releases of every protocol',tags:['Anynab'],
+    description:'kind is required with any descriptive field. Parameters the manifest does not list for the kind, such as identifiers, are ignored. Each page searches the next sources in Torznab batch order; follow pagination.nextCursor, also given in the Link header, until absent. A cursor lasts 15 minutes and belongs to one search. failedSources names the sources that failed for this page.',
+    security:[{clientKey:[]}],
+    parameters:[apiVersion,param('kind',{type:'string',enum:[...kindNames]}),param('q',{type:'string',maxLength:160}),
+      ...['title','artist','album','track','author'].map(k=>param(k,{type:'string',maxLength:160})),
+      param('year',{type:'string',pattern:'^[0-9]{1,4}$'}),param('season',{type:'string',pattern:'^[0-9]{1,4}$'}),param('episode',{type:'string',pattern:'^[0-9]{1,4}$'}),
+      ...['imdbId','tmdbId','tvdbId','musicbrainzReleaseGroupId','musicbrainzRecordingId','isbn'].map(k=>param(k)),
+      param('protocol',{type:'string',pattern:'^[a-z]+(,[a-z]+)*$'}),param('cursor')],
+    responses:{200:reply('A page of releases',{'application/json':{schema:{type:'object',required:['items','pagination','failedSources'],properties:{
+      items:{type:'array',items:release},pagination:{type:'object',properties:{nextCursor:string}},failedSources:{type:'array',items:string}}}}},{Link:header}),...errors(400,401,502,503)}
+  }},
+  '/anynab/releases/{releaseId}':{get:{
+    operationId:'getRelease',summary:'Look up one release with fresh links',tags:['Anynab'],
+    security:[{clientKey:[]}],parameters:[apiVersion,param('releaseId',string,true,'path')],
+    responses:{200:reply('Release',{'application/json':{schema:release}}),...errors(400,401,404,502,503)}
   }},
   '/dl/{token}':{get:{
     security:[],operationId:'getAudio',summary:'Fetch an authorized recording, torrent or magnet redirect',tags:['Delivery'],

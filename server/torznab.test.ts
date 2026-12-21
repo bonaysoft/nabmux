@@ -1,10 +1,9 @@
 import { expect, test } from 'vitest'
 import { musicCategory } from './source-order'
-import { categories, describe } from './torznab'
+import { categories, describe, routedKinds, videoFilter } from './torznab'
 
 const sources = [
   { platform: 'telegram:movies', categories: categories('telegram:movies') },
-  { platform: 'netease', categories: categories('netease') },
   { platform: 'bt:movies', categories: [{ code: 2040, cat: 'Movies/HD' }] },
   { platform: 'bt:series', categories: [{ code: 5040, cat: 'TV/HD' }] },
   {
@@ -24,7 +23,7 @@ test('[spec: torznab/standard-capabilities] standard modes and categories agree 
   for (let mask = 0; mask < 1 << sources.length; mask++) {
     const enabled = sources.filter((_, i) => mask & (1 << i))
     const names = new Set(enabled.map(({ platform }) => platform))
-    const caps = describe(enabled, [])
+    const caps = describe(enabled)
     const kinds = new Set(caps.routing['@_kinds'].split(',').filter(Boolean))
     const available = (mode: keyof typeof caps.searching) => caps.searching[mode]['@_available'] === 'yes'
     const listed = new Set(
@@ -32,11 +31,10 @@ test('[spec: torznab/standard-capabilities] standard modes and categories agree 
     )
     const group = (id: number) => caps.categories.category.some((v) => v['@_id'] === id)
     const label = [...names].join(',') || 'none'
-    const recordings = names.has('netease')
     const expected = {
       movie: names.has('telegram:movies') || names.has('bt:movies'),
       tv: names.has('telegram:movies') || names.has('bt:series'),
-      song: recordings || names.has('bt:music'),
+      song: names.has('bt:music'),
       album: names.has('bt:music'),
       ebook: names.has('bt:ebooks'),
       audiobook: names.has('bt:audiobooks'),
@@ -54,9 +52,7 @@ test('[spec: torznab/standard-capabilities] standard modes and categories agree 
     expect(kinds.has('album'), label).toBe(
       enabled.some((s) => s.platform.startsWith('bt:') && s.categories.some((c) => musicCategory(c.code))),
     )
-    const music = caps.searching['music-search']['@_supportedParams'] ?? ''
-    expect(music.split(',').includes('quality'), label).toBe(recordings)
-    expect((caps.searching.search['@_supportedParams'] ?? '').split(',').includes('quality'), label).toBe(recordings)
+    expect(Object.keys(caps.routing).sort(), label).toEqual(['@_batchSize', '@_kinds', '@_version'])
 
     expect(available('book-search'), label).toBe(kinds.has('ebook') || kinds.has('audiobook'))
     if (kinds.has('ebook')) expect(group(7000), label).toBe(true)
@@ -65,4 +61,25 @@ test('[spec: torznab/standard-capabilities] standard modes and categories agree 
 
     expect(available('search'), label).toBe(enabled.length > 0)
   }
+})
+
+test('[spec: anynab/manifest] music platforms add songs and no other kind', () => {
+  const netease = { platform: 'netease', categories: categories('netease') }
+  expect(routedKinds([netease])).toEqual(['song'])
+  expect(routedKinds([netease, sources[0]])).toEqual(['movie', 'tv', 'song'])
+})
+
+test('[spec: anynab/search-by-kind] a film search with a year keeps releases without a year and drops other years', () => {
+  const { matches } = videoFilter({
+    mode: 'movie',
+    q: 'Big Buck Bunny',
+    year: 2008,
+    cat: [],
+    wholeAlbums: false,
+    protocols: [],
+  })
+  expect(matches('Big Buck Bunny 1080p')).toBe(true)
+  expect(matches('Big.Buck.Bunny.(2008).2160p')).toBe(true)
+  expect(matches('Big Buck Bunny 2014 Remake')).toBe(false)
+  expect(matches('Big Buck Bunny S01E01')).toBe(false)
 })

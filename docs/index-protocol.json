@@ -8,11 +8,11 @@
     "/api": {
       "get": {
         "operationId": "getFeed",
-        "summary": "Discover capabilities or search for music, torrents and cloud shares",
+        "summary": "Discover capabilities or search for torrents",
         "tags": [
           "Torznab"
         ],
-        "description": "t=caps advertises enabled capabilities by instance. t=movie and t=tvsearch filter titles with q within the requested categories. Only tvsearch accepts season and ep. Use t=music or t=search with q or a combination of artist, album and track (1–160 characters). source filters by platform or UUID. indexer selects an exact saved ID. t=search includes public, semi-private and private trackers. Authenticated tracker results omit upstream URLs and magnets. Sign in again on the indexer if its session expires. cat accepts comma-separated Torznab category IDs. Torrent items carry available details, date, byte size, categories, seeders, leechers and magneturl. Optional downloadvolumefactor and uploadvolumefactor attributes give traffic multipliers. A download factor of 0 means freeleech and an upload factor of 2 means double upload credit. t=music with album and no track requests whole releases from music trackers, otherwise it requests recordings. Use t=book for ebooks and t=search with cat=3030 for audiobooks. Routing v1 lists enabled release kinds in kinds, recording availability in direct, and the served protocols in protocols. A protocol query parameter returns only items of that protocol. Start at batch=0 for up to three peers per group. Track searches can continue from direct recordings to music trackers. Specialist private trackers precede general private and public sources. Follow X-Next-Batch until absent. Omit batch for a fresh search with recording-only track results. Cooling sources are skipped. Client keys select torrent, http and cloudshare delivery. Public Telegram channels support search, movie and tvsearch. For protocol=cloudshare, link is a share page with provider and optional passcode attributes and no enclosure. The provider must confirm a nonempty public listing at search time. Unverified shares are omitted. Treat the passcode as confidential. Deduplicate by guid across batches. For magnets use magneturl. For files follow enclosure.url. A requiresaction attribute (thanks, comment, login) indicates interactive administrator confirmation. A partial response names failed catalogues in X-Failed-Sources.",
+        "description": "Returns torrents and magnets only; recordings and cloud shares are served by Anynab. t=caps advertises enabled capabilities by instance. t=movie and t=tvsearch filter titles with q within the requested categories. Only tvsearch accepts season and ep. Use t=music or t=search with q or a combination of artist, album and track (1–160 characters). source filters by platform or UUID. indexer selects an exact saved ID. t=search includes public, semi-private and private trackers and public Telegram channels. Authenticated tracker results omit upstream URLs and magnets. Sign in again on the indexer if its session expires. cat accepts comma-separated Torznab category IDs. Items carry available details, date, byte size, categories, seeders, leechers and magneturl. Optional downloadvolumefactor and uploadvolumefactor attributes give traffic multipliers. A download factor of 0 means freeleech and an upload factor of 2 means double upload credit. t=music with album and no track requests whole releases from music trackers, with a track it requests songs from music trackers. Use t=book for ebooks and t=search with cat=3030 for audiobooks. Routing v1 lists enabled release kinds in kinds and the batch size in batchSize. Start at batch=0 for up to three peers per group. Specialist private trackers precede general private and public sources. Follow X-Next-Batch until absent. Omit batch for a fresh search. Cooling sources are skipped. A key that does not allow torrents receives no items. Deduplicate by guid across batches. For magnets use magneturl. A requiresaction attribute (thanks, comment, login) indicates interactive administrator confirmation. A partial response names failed catalogues in X-Failed-Sources.",
         "security": [
           {
             "clientKey": []
@@ -156,32 +156,6 @@
             "schema": {
               "type": "string",
               "pattern": "^[0-9]{4}(,[0-9]{4}){0,30}$"
-            },
-            "required": false
-          },
-          {
-            "name": "quality",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "standard",
-                "exhigh",
-                "lossless"
-              ]
-            },
-            "required": false
-          },
-          {
-            "name": "protocol",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "torrent",
-                "http",
-                "cloudshare"
-              ]
             },
             "required": false
           },
@@ -338,6 +312,1229 @@
             }
           },
           "409": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/anynab/manifest": {
+      "get": {
+        "operationId": "getManifest",
+        "summary": "Describe the Anynab addon",
+        "tags": [
+          "Anynab"
+        ],
+        "description": "Needs no key. With a key, protocols are those the key allows and the enabled sources serve, and searches lists the parameters honoured for each kind the enabled sources supply.",
+        "security": [
+          {},
+          {
+            "clientKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "API-Version",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-12-20"
+              ]
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Manifest",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "version",
+                    "apiVersions",
+                    "auth",
+                    "config",
+                    "protocols",
+                    "searches",
+                    "reach",
+                    "releaseLookup"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "homepage": {
+                      "type": "string"
+                    },
+                    "apiVersions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "auth": {
+                      "const": "bearer"
+                    },
+                    "config": {
+                      "type": "array",
+                      "maxItems": 0
+                    },
+                    "protocols": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "torrent",
+                          "http",
+                          "cloudshare"
+                        ]
+                      }
+                    },
+                    "searches": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "reach": {
+                      "const": "aggregator"
+                    },
+                    "releaseLookup": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/anynab/releases": {
+      "get": {
+        "operationId": "listReleases",
+        "summary": "Search releases of every protocol",
+        "tags": [
+          "Anynab"
+        ],
+        "description": "kind is required with any descriptive field. Parameters the manifest does not list for the kind, such as identifiers, are ignored. Each page searches the next sources in Torznab batch order; follow pagination.nextCursor, also given in the Link header, until absent. A cursor lasts 15 minutes and belongs to one search. failedSources names the sources that failed for this page.",
+        "security": [
+          {
+            "clientKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "API-Version",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-12-20"
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "movie",
+                "tv",
+                "song",
+                "album",
+                "ebook",
+                "audiobook"
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "required": false
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "required": false
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "required": false
+          },
+          {
+            "name": "album",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "required": false
+          },
+          {
+            "name": "track",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "required": false
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "required": false
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$"
+            },
+            "required": false
+          },
+          {
+            "name": "season",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$"
+            },
+            "required": false
+          },
+          {
+            "name": "episode",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$"
+            },
+            "required": false
+          },
+          {
+            "name": "imdbId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "tmdbId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "tvdbId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "musicbrainzReleaseGroupId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "musicbrainzRecordingId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "isbn",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]+(,[a-z]+)*$"
+            },
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of releases",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Link": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "pagination",
+                    "failedSources"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "protocol",
+                          "title",
+                          "kind",
+                          "source"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "protocol": {
+                            "type": "string",
+                            "enum": [
+                              "torrent",
+                              "http",
+                              "cloudshare"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "movie",
+                              "tv",
+                              "song",
+                              "album",
+                              "ebook",
+                              "audiobook"
+                            ]
+                          },
+                          "size": {
+                            "type": "integer"
+                          },
+                          "publishedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "source": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "infoUrl": {
+                            "type": "string"
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "requiresAction": {
+                            "type": "string",
+                            "enum": [
+                              "thanks",
+                              "comment",
+                              "login"
+                            ]
+                          },
+                          "torrent": {
+                            "type": "object",
+                            "properties": {
+                              "magnetUri": {
+                                "type": "string"
+                              },
+                              "torrentUrl": {
+                                "type": "string"
+                              },
+                              "infoHash": {
+                                "type": "string"
+                              },
+                              "seeders": {
+                                "type": "integer"
+                              },
+                              "leechers": {
+                                "type": "integer"
+                              },
+                              "grabs": {
+                                "type": "integer"
+                              },
+                              "downloadFactor": {
+                                "type": "number"
+                              },
+                              "uploadFactor": {
+                                "type": "number"
+                              },
+                              "minimumRatio": {
+                                "type": "number"
+                              },
+                              "minimumSeedSeconds": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "file": {
+                            "type": "object",
+                            "required": [
+                              "url",
+                              "contentType",
+                              "quality"
+                            ],
+                            "properties": {
+                              "url": {
+                                "type": "string"
+                              },
+                              "contentType": {
+                                "type": "string"
+                              },
+                              "fileName": {
+                                "type": "string"
+                              },
+                              "quality": {
+                                "type": "string",
+                                "enum": [
+                                  "lossless",
+                                  "high",
+                                  "standard"
+                                ]
+                              },
+                              "durationMs": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "share": {
+                            "type": "object",
+                            "required": [
+                              "provider",
+                              "url",
+                              "verifiedAt"
+                            ],
+                            "properties": {
+                              "provider": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "passcode": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "shareKind": {
+                                "type": "string",
+                                "enum": [
+                                  "file",
+                                  "folder",
+                                  "collection"
+                                ]
+                              },
+                              "files": {
+                                "type": "integer"
+                              },
+                              "verifiedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "pagination": {
+                      "type": "object",
+                      "properties": {
+                        "nextCursor": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "failedSources": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/anynab/releases/{releaseId}": {
+      "get": {
+        "operationId": "getRelease",
+        "summary": "Look up one release with fresh links",
+        "tags": [
+          "Anynab"
+        ],
+        "security": [
+          {
+            "clientKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "API-Version",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2026-12-20"
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "releaseId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Release",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "protocol",
+                    "title",
+                    "kind",
+                    "source"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "string",
+                      "enum": [
+                        "torrent",
+                        "http",
+                        "cloudshare"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "movie",
+                        "tv",
+                        "song",
+                        "album",
+                        "ebook",
+                        "audiobook"
+                      ]
+                    },
+                    "size": {
+                      "type": "integer"
+                    },
+                    "publishedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "infoUrl": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "requiresAction": {
+                      "type": "string",
+                      "enum": [
+                        "thanks",
+                        "comment",
+                        "login"
+                      ]
+                    },
+                    "torrent": {
+                      "type": "object",
+                      "properties": {
+                        "magnetUri": {
+                          "type": "string"
+                        },
+                        "torrentUrl": {
+                          "type": "string"
+                        },
+                        "infoHash": {
+                          "type": "string"
+                        },
+                        "seeders": {
+                          "type": "integer"
+                        },
+                        "leechers": {
+                          "type": "integer"
+                        },
+                        "grabs": {
+                          "type": "integer"
+                        },
+                        "downloadFactor": {
+                          "type": "number"
+                        },
+                        "uploadFactor": {
+                          "type": "number"
+                        },
+                        "minimumRatio": {
+                          "type": "number"
+                        },
+                        "minimumSeedSeconds": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "file": {
+                      "type": "object",
+                      "required": [
+                        "url",
+                        "contentType",
+                        "quality"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "contentType": {
+                          "type": "string"
+                        },
+                        "fileName": {
+                          "type": "string"
+                        },
+                        "quality": {
+                          "type": "string",
+                          "enum": [
+                            "lossless",
+                            "high",
+                            "standard"
+                          ]
+                        },
+                        "durationMs": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "share": {
+                      "type": "object",
+                      "required": [
+                        "provider",
+                        "url",
+                        "verifiedAt"
+                      ],
+                      "properties": {
+                        "provider": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        },
+                        "passcode": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "shareKind": {
+                          "type": "string",
+                          "enum": [
+                            "file",
+                            "folder",
+                            "collection"
+                          ]
+                        },
+                        "files": {
+                          "type": "integer"
+                        },
+                        "verifiedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request failed",
+            "headers": {
+              "Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "detail",
+                    "instance"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "instance": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
             "description": "Request failed",
             "headers": {
               "Request-Id": {
