@@ -19,10 +19,11 @@ const apiVersion=param('API-Version',{type:'string',enum:[version]},false,'heade
 const manifest={type:'object',required:['id','name','version','apiVersions','auth','config','protocols','searches','reach','releaseLookup'],properties:{
   id:string,name:string,version:string,description:string,homepage:string,apiVersions:{type:'array',items:string},auth:{const:'bearer'},
   config:{type:'array',maxItems:0},protocols:{type:'array',items:{type:'string',enum:[...protocols]}},
-  searches:{type:'object',additionalProperties:{type:'array',items:string}},reach:{const:'aggregator'},releaseLookup:{const:true}}}
+  searches:{type:'object',additionalProperties:{type:'array',items:string}},
+  shares:{type:'object',required:['providers'],properties:{providers:{type:'array',items:{type:'object',required:['id','name'],properties:{id:string,name:string}}}}},reach:{const:'aggregator'},releaseLookup:{const:true}}}
 const release={type:'object',required:['id','protocol','title','kind','source'],properties:{
   id:string,protocol:{type:'string',enum:[...protocols]},title:string,kind:{type:'string',enum:[...kindNames]},size:integer,publishedAt:time,
-  source:{type:'object',required:['id','name'],properties:{id:string,name:string}},infoUrl:string,expiresAt:time,
+  source:{type:'object',required:['id','name'],properties:{id:string,name:string,url:string}},infoUrl:string,expiresAt:time,
   requiresAction:{type:'string',enum:['thanks','comment','login']},
   torrent:{type:'object',properties:{magnetUri:string,torrentUrl:string,infoHash:string,seeders:integer,leechers:integer,grabs:integer,
     downloadFactor:number,uploadFactor:number,minimumRatio:number,minimumSeedSeconds:integer}},
@@ -61,7 +62,7 @@ const paths={
       param('year',{type:'string',pattern:'^[0-9]{1,4}$'}),param('season',{type:'string',pattern:'^[0-9]{1,4}$'}),param('episode',{type:'string',pattern:'^[0-9]{1,4}$'}),
       ...['imdbId','tmdbId','tvdbId','musicbrainzReleaseGroupId','musicbrainzRecordingId','isbn'].map(k=>param(k)),
       param('protocol',{type:'string',pattern:'^[a-z]+(,[a-z]+)*$'}),
-      param('provider',{type:'string',pattern:'^[a-z0-9]+(,[a-z0-9]+)*$',description:'Comma-separated cloud drive providers. Cloud shares on other drives are left out; releases of other protocols are unaffected.'}),param('cursor')],
+      param('provider',{type:'string',pattern:'^[a-z0-9]+(,[a-z0-9]+)*$',description:'Comma-separated cloud drive provider ids declared in the manifest under shares.providers. Cloud shares on other drives are left out; releases of other protocols are unaffected.'}),param('cursor')],
     responses:{200:reply('A page of releases',{'application/json':{schema:{type:'object',required:['items','pagination','failedSources'],properties:{
       items:{type:'array',items:release},pagination:{type:'object',properties:{nextCursor:string}},failedSources:{type:'array',items:string}}}}},{Link:header}),...errors(400,401,502,503)}
   }},

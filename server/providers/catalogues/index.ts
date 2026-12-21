@@ -56,6 +56,7 @@ function adapter(c: Catalogue) {
   return {
     id: c.id,
     name: c.name,
+    homepage: c.homepage,
     type: 'music' as const,
     platform,
     probe,

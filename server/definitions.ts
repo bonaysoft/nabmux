@@ -5,6 +5,7 @@ import { type MusicPlatform, musicCatalogues, type SearchTrack } from './provide
 type Definition = { id: string; name: string | Record<Locale, string> }
 type MusicDefinition = Definition & {
   type: 'music'
+  homepage: string
   fields: string[]
   importable: boolean
   required: boolean

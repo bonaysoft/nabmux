@@ -13,6 +13,7 @@ export type Catalogue = {
   id: string
   name: string
   host: string
+  homepage: string
   credentials?: string[]
   signIn?: string
   optional?: boolean

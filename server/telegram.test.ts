@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { channelQueries, parseChannel, splitYear } from './telegram'
+import { driveNames } from '../shared/drives'
+import { channelQueries, drives, parseChannel, splitYear } from './telegram'
 
 const post = (body: string, q = '庆余年') => parseChannel('<div class="tgme_widget_message_text">' + body + '</div>', q)
 
@@ -107,6 +108,10 @@ test('[spec: anynab/providers] narrow the channel query by drive keyword and fal
     '庆余年 baidu',
   ])
   expect(channelQueries('庆余年', ['quark', 'xunlei', 'baidu', 'uc'])).toEqual(['庆余年'])
+})
+
+test('[spec: anynab/drives] every drive a channel share can be on has a display name in each language', () => {
+  for (const names of Object.values(driveNames)) expect(Object.keys(names).sort()).toEqual([...drives].sort())
 })
 
 test('[spec: anynab/names] each of several titles gets its share of the three channel searches', () => {

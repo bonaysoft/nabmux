@@ -237,7 +237,7 @@ test('[spec: music/connect] a synced account shows its state and never exposes t
 test('[spec: music/search] emit an exact title and stable id', async () => {
   const [first] = await recordings('kind=song&q=Song', 'netease')
   expect(first.title).toBe('Me - Song & <test> [FLAC]')
-  expect(first.source).toEqual({ id: 'netease', name: expect.any(String) })
+  expect(first.source).toEqual({ id: 'netease', name: expect.any(String), url: 'https://music.163.com/' })
   expect((await recordings('kind=song&q=Song', 'netease'))[0].id).toBe(first.id)
   expect((await recordings('kind=song&q=Song', 'netease')).map((item) => item.file.contentType)).toContain('audio/mpeg')
 })
@@ -1292,7 +1292,11 @@ for (const mode of ['fresh', 'upgrade']) {
       const recording = found.find((item) => item.source.id === music && item.file?.quality === 'standard')
       const audio = new URL(recording?.file.url).pathname
       const torrentItem = found.find((item) => item.title === 'Big Buck Bunny')
-      expect(torrentItem).toMatchObject({ protocol: 'torrent', source: { id: tracker } })
+      // [spec: anynab/sources]
+      expect(torrentItem).toMatchObject({
+        protocol: 'torrent',
+        source: { id: tracker, name: 'Internet Archive', url: 'https://archive.org/' },
+      })
       const file = new URL(torrentItem?.torrent.torrentUrl).pathname
       const feed = await (await call('/api?t=search&q=Big%20Buck%20Bunny', undefined, key)).text()
       expect(feed).toContain('Big Buck Bunny')
@@ -1814,7 +1818,10 @@ test('[spec: native/delivery] aggregate direct trackers, seal private links and 
     // [spec: anynab/releases]
     const before = Date.now()
     const found = (await everyPage('kind=tv&title=Ubuntu', key)).flatMap((page) => page.items)
-    expect(JSON.stringify(found)).not.toMatch(/private-scene-key|scenehd.org|passkey=/)
+    // [spec: anynab/sources]
+    const home = '"url":"https://scenehd.org/"'
+    expect(JSON.stringify(found)).toContain(home)
+    expect(JSON.stringify(found).replaceAll(home, '')).not.toMatch(/private-scene-key|scenehd.org|passkey=/)
     const scene = found.find((item) => item.title === 'Ubuntu.Private')
     expect(scene).toMatchObject({
       protocol: 'torrent',
@@ -2758,12 +2765,12 @@ test('[spec: telegram/reliability] deduplicate before paging and distinguish an 
     const failed = await saveChannel(cookie, 'timeout')
     const key = await clientKey(cookie, ['cloudshare'])
     const mixed = await releases(`kind=movie&title=${movieTitle}`, key)
-    expect(mixed.failedSources).toEqual(['Telegram @timeout'])
+    expect(mixed.failedSources).toEqual(['@timeout'])
     expect(mixed.items).toHaveLength(2)
     expect(new Set(mixed.items.map((item) => item.id)).size).toBe(2)
     const empty = await releases('kind=movie&title=absent', key)
     expect(empty.items).toEqual([])
-    expect(empty.failedSources).toEqual(['Telegram @timeout'])
+    expect(empty.failedSources).toEqual(['@timeout'])
     const cookieFor = await owner()
     expect((await call(`/admin/search?q=absent&indexer=${healthy}`, undefined, '', cookieFor)).status).toBe(200)
     expect((await call(`/admin/search?q=absent&indexer=${failed}`, undefined, '', cookieFor)).status).toBe(502)
@@ -2860,7 +2867,7 @@ test('[spec: telegram/coverage] search the entire directory and report channel h
     expect(json).not.toContain('unknown.example')
     const rows = await listChannels(cookie)
     const unavailable = rows.find((row) => row.platform === `telegram:${failed}`)
-    expect(pages.flatMap((page) => page.failedSources)).toEqual([`Telegram @${failed}`])
+    expect(pages.flatMap((page) => page.failedSources)).toEqual([`@${failed}`])
     expect(unavailable).toMatchObject({ channelHealth: 'unreachable', enabled: true })
     expect(rows.find((row) => row.id === disabled)?.channelHealth).toBe('unknown')
     expect(rows.filter((row) => row.channelHealth === 'reachable')).toHaveLength(channels.length - 1)
@@ -2896,7 +2903,7 @@ test('[spec: telegram/coverage] final failed batch reports failures without inva
     expect(last.items).toEqual([])
     const failed = (await listChannels(cookie)).filter((row) => row.channelHealth === 'unreachable')
     expect(failed).toHaveLength(3)
-    expect(last.failedSources.sort()).toEqual(failed.map((row) => `Telegram @${row.platform.slice(9)}`).sort())
+    expect(last.failedSources.sort()).toEqual(failed.map((row) => `@${row.platform.slice(9)}`).sort())
   } finally {
     upstream.mockRestore()
   }
@@ -2932,11 +2939,32 @@ test('[spec: anynab/manifest] describe protocols and searches for the key, or fo
       tv: [...video.tv, 'provider'],
     }
     expect(await manifest()).toMatchObject({ protocols: ['torrent', 'http', 'cloudshare'], searches: shareSearches })
-    expect(await manifest('client')).toMatchObject({ protocols: ['torrent', 'http'], searches: { ...video, ...music } })
+    const plain = await manifest('client')
+    expect(plain).toMatchObject({ protocols: ['torrent', 'http'], searches: { ...video, ...music } })
+    // [spec: anynab/drives]
+    expect(anonymous.shares).toBeUndefined()
+    expect(plain.shares).toBeUndefined()
     const shares = await manifest(await clientKey(cookie, ['cloudshare']))
     expect(shares.protocols).toEqual(['cloudshare'])
     expect(shares.searches).toEqual(shareSearches)
-    expect((await manifest(await clientKey(cookie, ['http']))).searches).toEqual(music)
+    const drives = [
+      'quark',
+      '115',
+      'aliyundrive',
+      'baidu',
+      '123pan',
+      'tianyi',
+      'mobile',
+      'uc',
+      'xunlei',
+      'pikpak',
+      'guangya',
+    ]
+    expect(shares.shares.providers.map((drive: { id: string }) => drive.id).sort()).toEqual(drives.sort())
+    expect(shares.shares.providers).toContainEqual({ id: 'quark', name: 'Quark' })
+    const chinese = await anynab('/manifest', '', { 'Accept-Language': 'zh-CN' })
+    expect(((await chinese.json()) as Item).shares.providers).toContainEqual({ id: 'aliyundrive', name: '阿里云盘' })
+    expect((await manifest(await clientKey(cookie, ['http']))).shares).toBeUndefined()
     expect((await manifest()).id).toBe(anonymous.id)
     const refused = await anynab('/manifest', 'not-a-key')
     expect(refused.status).toBe(401)
@@ -2998,7 +3026,8 @@ test('[spec: anynab/releases] recordings and cloud shares carry their typed fiel
       protocol: 'http',
       kind: 'song',
       title: 'X, Y - QQ Song [MP3]',
-      source: { id: 'qqmusic', name: 'QQ Music' },
+      // [spec: anynab/sources]
+      source: { id: 'qqmusic', name: 'QQ Music', url: 'https://y.qq.com/' },
       file: {
         url: expect.stringMatching(/^https:\/\/example\.org\/dl\//),
         contentType: 'audio/mpeg',
@@ -3017,7 +3046,7 @@ test('[spec: anynab/releases] recordings and cloud shares carry their typed fiel
       kind: 'movie',
       publishedAt: '2026-01-01T12:00:00.000Z',
       infoUrl: 'https://t.me/movies/123',
-      source: { name: 'Telegram @movies' },
+      source: { name: '@movies', url: 'https://t.me/movies' },
       share: { url: quarkShare, passcode: 'a2B3', verifiedAt: expect.any(String) },
     })
     expect((await items(`kind=movie&title=${movieTitle}`, key)).map((item) => item.id)).toEqual(
