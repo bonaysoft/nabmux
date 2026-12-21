@@ -107,7 +107,7 @@ Every release has these fields, and the fields of its protocol in an object name
 
 | Field | Meaning |
 | --- | --- |
-| `id` | Stable across searches and pages for the same release. A client deduplicates by it. |
+| `id` | An opaque string of at most 512 characters, which a client stores and sends back but does not parse. It is the same across searches and pages for the same release, even when the release's links or details change, so a client deduplicates by it. |
 | `protocol` | `torrent`, `http`, `cloudshare` or `usenet`. A client skips a release whose protocol it does not know. |
 | `title` | The release's own name, such as a torrent name or a file name. |
 | `kind` | The kind the addon found it for. |
@@ -128,7 +128,7 @@ Every release has these fields, and the fields of its protocol in an object name
 
 A `downloadFactor` of `0` is freeleech, and an `uploadFactor` of `2` double upload credit. A `file.url` is fetched without the addon's key: it carries its own authorization, expires at `expiresAt`, and names the file in `Content-Disposition`. A share's `provider` is the drive it lives on, as one of the `id`s the manifest declares under `shares.providers`, and the addon has confirmed at search time that the share's root listing is readable and not empty.
 
-`GET /releases/{releaseId}` returns one release as `GET /releases` would return it now: every field, with fresh links and current values such as seeders and leechers, read again from its source when the addon does not hold them. It answers `404` when the source no longer has the release.
+`GET /releases/{releaseId}` takes a release's `id`, so `{releaseId}` is at most 512 characters before percent-encoding, and returns that release as `GET /releases` would return it now: every field, with fresh links and current values such as seeders and leechers, read again from its source when the addon does not hold them. It answers `404` when the source no longer has the release.
 
 ## What a client trusts
 

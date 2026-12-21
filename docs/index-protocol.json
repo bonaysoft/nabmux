@@ -902,7 +902,9 @@
                         ],
                         "properties": {
                           "id": {
-                            "type": "string"
+                            "type": "string",
+                            "maxLength": 512,
+                            "description": "Opaque, and the same for the same release across searches."
                           },
                           "protocol": {
                             "type": "string",
@@ -1291,7 +1293,9 @@
             "name": "releaseId",
             "in": "path",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 512,
+              "description": "Opaque, and the same for the same release across searches."
             },
             "required": true
           }
@@ -1319,7 +1323,9 @@
                   ],
                   "properties": {
                     "id": {
-                      "type": "string"
+                      "type": "string",
+                      "maxLength": 512,
+                      "description": "Opaque, and the same for the same release across searches."
                     },
                     "protocol": {
                       "type": "string",

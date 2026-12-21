@@ -106,7 +106,10 @@ const anynab = (path: string, key = 'client', headers: Record<string, string> = 
 async function releases(query: string, key = 'client') {
   const response = await anynab(`/releases?${query}`, key)
   expect(response.status, query).toBe(200)
-  return (await response.json()) as Page
+  const page = (await response.json()) as Page
+  // [spec: anynab/release-id]
+  for (const item of page.items) expect(item.id.length, item.title).toBeLessThanOrEqual(512)
+  return page
 }
 const items = async (query: string, key = 'client') => (await releases(query, key)).items
 async function everyPage(query: string, key = 'client') {
@@ -1863,6 +1866,56 @@ test('[spec: native/delivery] aggregate direct trackers, seal private links and 
   }
 })
 
+test('[spec: anynab/release-id] a long tracker release keeps one short id while its magnet changes', async () => {
+  const { cookie, key } = await fresh()
+  const show = `Ubuntu ${'长'.repeat(150)} ${'Long Title '.repeat(10)}`.trim()
+  const trackers = (count: number, host: string) =>
+    Array.from({ length: count }, (_, i) => `&tr=${encodeURIComponent(`udp://${host}${i}.example.org:1337/announce`)}`)
+  const listing = { page: 'ubuntu', name: 'Ubuntu', trackers: trackers(60, 'first').join('') }
+  const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.hostname !== 'subsplease.org') throw Error('Unexpected request')
+    const magnet = `magnet:?xt=urn:btih:${hash}&dn=${listing.name}&xl=1000${listing.trackers}`
+    return Response.json({
+      release: { show, episode: '01', page: listing.page, downloads: [{ res: '1080', magnet }] },
+    })
+  })
+  try {
+    const result = await call(
+      '/admin/indexer-tests',
+      { platform: 'bt:NabMux:1:subsplease', exit: 'direct', probe: 'Ubuntu' },
+      '',
+      cookie,
+    )
+    expect(result.status).toBe(200)
+    expect((await call('/admin/indexers', await result.json(), '', cookie)).status).toBe(201)
+    const search = async () => {
+      caches.fresh()
+      const found = (await everyPage('kind=tv&title=Ubuntu', key)).flatMap((page) => page.items)
+      expect(found).toHaveLength(1)
+      return found[0]
+    }
+    const first = await search()
+    expect(first.title).toBe(`[SubsPlease] ${show} - 01 (1080p)`)
+    expect(first.id.length).toBeLessThanOrEqual(512)
+    listing.page = 'ubuntu-moved'
+    listing.name = 'Ubuntu.Renamed'
+    listing.trackers = trackers(3, 'second').join('')
+    const second = await search()
+    expect(second.id).toBe(first.id)
+    expect(second.infoUrl).not.toBe(first.infoUrl)
+    listing.name = 'Ubuntu.Fresh'
+    const response = await anynab(`/releases/${encodeURIComponent(first.id)}`, key)
+    expect(response.status).toBe(200)
+    const refreshed = (await response.json()) as Item
+    expect(refreshed).toMatchObject({ id: first.id, title: first.title, infoUrl: second.infoUrl })
+    expect(refreshed.torrent.magnetUri).toContain('dn=Ubuntu.Fresh')
+    expect(refreshed.torrent.torrentUrl).not.toBe(first.torrent.torrentUrl)
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
 test('[spec: indexers/unique] concurrent proofs share a tracker slot across catalogues until removed', async () => {
   const { cookie, upstream } = await trackers()
   try {
@@ -2282,7 +2335,8 @@ function telegramUpstream(replies: ShareReplies = {}) {
     const q = url.searchParams.get('q')
     if (replies.channel) return replies.channel(channel, q)
     if (channel === 'timeout') throw new DOMException('Timed out', 'TimeoutError')
-    const title = q === '庆余年' ? '庆余年 S02E03' : q === movieTitle ? movieTitle : ''
+    const post = url.searchParams.get('before') === '124'
+    const title = q === '庆余年' ? '庆余年 S02E03' : q === movieTitle || post ? movieTitle : ''
     return telegramPage(channel, title)
   })
 }
@@ -3086,7 +3140,8 @@ test('[spec: anynab/lookup] a looked-up recording or share comes back with fresh
     expect(await (await lookup(magnet?.id, key)).json()).toEqual(magnet)
     expect((await lookup(share?.id)).status).toBe(404)
     expect((await lookup(found.id, key)).status).toBe(404)
-    for (const garbage of ['garbage', `${share?.id}x`, 'a.b']) expect((await lookup(garbage, key)).status).toBe(404)
+    for (const garbage of ['garbage', `${share?.id}x`, 'a.b', `${share?.id}${'a'.repeat(513)}`])
+      expect((await lookup(garbage, key)).status).toBe(404)
     await change(cookie, id, false)
     expect((await lookup(share?.id, key)).status).toBe(404)
     await change(cookie, 'netease')

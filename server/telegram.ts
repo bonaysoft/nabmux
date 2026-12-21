@@ -202,8 +202,9 @@ export function channelQueries(q: string, wanted?: string[], plainToo = false, b
   const queries = (plain ? [q] : []).concat(words.map((word) => q + ' ' + word))
   return queries.length > budget ? [q] : queries
 }
-async function fetchChannel(platform: string, search: string | undefined) {
-  const url = 'https://t.me/s/' + platform.slice(9) + (search ? '?q=' + encodeURIComponent(search) : '')
+async function fetchChannel(platform: string, search: string | undefined, before?: number) {
+  const query = search ? '?q=' + encodeURIComponent(search) : before ? '?before=' + before : ''
+  const url = 'https://t.me/s/' + platform.slice(9) + query
   const response = await privateTrackerFetch('https://t.me', url, {
     signal: AbortSignal.timeout(8000),
     credentials: 'omit',
@@ -227,4 +228,10 @@ export async function searchChannel(platform: string, q?: string, wanted?: strin
   const failure = pages.find((page) => page.status === 'rejected')
   if (failure && !items.size && pages.every((page) => page.status === 'rejected')) throw failure.reason
   return [...items.values()]
+}
+export async function channelPost(platform: string, post: number) {
+  if (!telegram(platform) || !post) return []
+  return parseChannel(await fetchChannel(platform, undefined, post + 1)).filter((item) =>
+    item.details?.endsWith('/' + post),
+  )
 }
