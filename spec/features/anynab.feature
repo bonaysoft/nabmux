@@ -7,6 +7,21 @@ Feature: Search every release type through Anynab
     And a kind that no enabled source can supply is absent
     And without a key it sees every protocol the enabled sources serve
 
+  @anynab/drives
+  Scenario: The manifest names the drives its shares can be on
+    Given enabled sources that can return shares on cloud drives
+    When a client reads the manifest
+    Then it lists each drive those sources can return a share on, by the identifier NabMux uses for it and a display name
+    And every share's provider and every provider a client may ask for is one of those identifiers
+    And a manifest whose protocols leave out cloud shares lists no drives
+
+  @anynab/protocol-text
+  Scenario: The protocol leaves drives and sources to the addon
+    When an author reads the Anynab document
+    Then it names no cloud drive, and has each addon declare its drives in the manifest with an identifier and a display name, which shares and the provider parameter use
+    And it defines a release's source as the place it was published, which a person can recognise and visit, named without a platform prefix and with that place's home page when known
+    And its manifest example shows the declared drives
+
   @anynab/search-by-kind
   Scenario: Search for a work by its kind
     Given sources for films, series, music, ebooks and audiobooks
@@ -31,6 +46,14 @@ Feature: Search every release type through Anynab
     And recordings carry a signed file link with its quality, duration and expiry
     And verified cloud shares carry their provider, link, passcode, name, kind, file count and verification time
     And each release names its source and keeps the same identity when the search is repeated
+
+  @anynab/sources
+  Scenario: Each release names the place it was published
+    Given releases found in a Telegram channel, on a tracker and on a music platform
+    When a client searches
+    Then a channel's release names the channel by its handle with no platform prefix and links to the channel's page on t.me
+    And a tracker's release names the tracker and links to its site, and a music platform's release names the platform and links to its site
+    And a source that failed is named exactly as its releases name it
 
   @anynab/protocols
   Scenario: A key's protocols limit what Anynab returns

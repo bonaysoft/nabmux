@@ -1,5 +1,6 @@
 import type { Quality } from '@/shared/api'
 import { defineMessages } from '@/shared/i18n'
+import { driveNames } from '../../../shared/drives'
 
 export const messages = defineMessages(
   {
@@ -17,19 +18,7 @@ export const messages = defineMessages(
     files: (n: number) => (n === 1 ? '1 file' : `${n} files`),
     verifiedAt: (date: string) => `Verified ${date}`,
     expiresAt: (date: string) => `Expires ${date}`,
-    providers: {
-      tianyi: 'Tianyi Cloud',
-      mobile: 'China Mobile Cloud',
-      uc: 'UC Drive',
-      xunlei: 'Xunlei',
-      pikpak: 'PikPak',
-      guangya: 'Guangya',
-      quark: 'Quark',
-      '115': '115',
-      aliyundrive: 'Aliyun Drive',
-      baidu: 'Baidu Netdisk',
-      '123pan': '123Pan',
-    } as Record<string, string>,
+    providers: driveNames.en,
     passcode: (code: string) => `Passcode ${code}`,
     magnet: 'Magnet link',
     torrent: 'Torrent',
@@ -64,19 +53,7 @@ export const messages = defineMessages(
     files: (n) => `${n} 个文件`,
     verifiedAt: (date) => `验证于 ${date}`,
     expiresAt: (date) => `到期于 ${date}`,
-    providers: {
-      tianyi: '天翼云盘',
-      mobile: '移动云盘',
-      uc: 'UC 网盘',
-      xunlei: '迅雷网盘',
-      pikpak: 'PikPak',
-      guangya: '光鸭云盘',
-      quark: '夸克网盘',
-      '115': '115 网盘',
-      aliyundrive: '阿里云盘',
-      baidu: '百度网盘',
-      '123pan': '123 云盘',
-    },
+    providers: driveNames.zh,
     passcode: (code) => `提取码 ${code}`,
     magnet: '磁力链接',
     torrent: '种子',

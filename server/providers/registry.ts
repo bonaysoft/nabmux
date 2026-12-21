@@ -13,6 +13,7 @@ import { searchQQ } from './qqmusic/search'
 function connected(
   platform: MusicPlatform,
   name: string | Record<Locale, string>,
+  homepage: string,
   search: (account: unknown, q: string) => Promise<SearchTrack[]>,
   qualities = ['standard', 'exhigh', 'lossless', 'hires'],
 ) {
@@ -21,6 +22,7 @@ function connected(
     type: 'music' as const,
     platform,
     name,
+    homepage,
     search,
     qualities,
     fields: [],
@@ -30,11 +32,15 @@ function connected(
   }
 }
 export const musicCatalogues = [
-  connected(neteaseMusicPlatform, { en: 'NetEase Cloud Music', zh: '网易云音乐' }, search),
-  connected(qqMusicPlatform, { en: 'QQ Music', zh: 'QQ 音乐' }, searchQQ),
-  connected(kuwoMusicPlatform, { en: 'Kuwo Music', zh: '酷我音乐' }, searchKuwo, ['standard']),
-  connected(miguMusicPlatform, { en: 'Migu Music', zh: '咪咕音乐' }, searchMigu, ['standard']),
-  connected(qianqianMusicPlatform, { en: 'Qianqian Music', zh: '千千音乐' }, searchQianqian, ['standard']),
-  connected(fivesingMusicPlatform, '5sing', searchFivesing, ['standard']),
+  connected(neteaseMusicPlatform, { en: 'NetEase Cloud Music', zh: '网易云音乐' }, 'https://music.163.com/', search),
+  connected(qqMusicPlatform, { en: 'QQ Music', zh: 'QQ 音乐' }, 'https://y.qq.com/', searchQQ),
+  connected(kuwoMusicPlatform, { en: 'Kuwo Music', zh: '酷我音乐' }, 'https://www.kuwo.cn/', searchKuwo, ['standard']),
+  connected(miguMusicPlatform, { en: 'Migu Music', zh: '咪咕音乐' }, 'https://music.migu.cn/', searchMigu, [
+    'standard',
+  ]),
+  connected(qianqianMusicPlatform, { en: 'Qianqian Music', zh: '千千音乐' }, 'https://music.91q.com/', searchQianqian, [
+    'standard',
+  ]),
+  connected(fivesingMusicPlatform, '5sing', 'https://5sing.kugou.com/', searchFivesing, ['standard']),
   ...catalogues,
 ]

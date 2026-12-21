@@ -37,6 +37,12 @@ An error is RFC 9457 `application/problem+json`, and a client acts on its status
   "auth": "bearer",
   "config": [],
   "protocols": ["torrent", "http", "cloudshare"],
+  "shares": {
+    "providers": [
+      { "id": "quark", "name": "Quark" },
+      { "id": "aliyundrive", "name": "Aliyun Drive" }
+    ]
+  },
   "searches": {
     "movie": ["q", "title", "year", "provider"],
     "tv": ["q", "title", "season", "episode", "provider"],
@@ -58,6 +64,7 @@ An error is RFC 9457 `application/problem+json`, and a client acts on its status
 | `auth` | `bearer` when the addon issues keys, `none` otherwise. |
 | `config` | The settings a user enters, each `{ "key", "label", "type", "required", "secret", "options" }`. `type` is `string`, `number`, `boolean` or `select`. A `secret` field is stored encrypted and shown masked by the client. |
 | `protocols` | The protocols of the releases the addon can return, for this key. |
+| `shares` | Present only when `protocols` includes `cloudshare`. `providers` lists the cloud drives its shares can be on, each `{ "id", "name" }`: an identifier the addon chooses and keeps, and a name to show a person. The protocol lists no drives and puts no rule on an identifier's form, so two addons may name the same drive differently. |
 | `searches` | For each kind the addon serves, the search parameters it honours. A kind absent from it is not served. |
 | `reach` | `specialist` for a source of one kind of media, `aggregator` for one that searches many sources, `public` for a single public site. A client uses it to order its addons. |
 | `releaseLookup` | Whether `GET /releases/{releaseId}` is served. |
@@ -77,7 +84,7 @@ The manifest depends on the key when the addon gives keys different access, as N
 | `isbn` | The book, as ISBN-13. |
 | `title`, `year`, `season`, `episode`, `artist`, `album`, `track`, `author` | The work described in words, for an addon that cannot search by identifier. |
 | `protocol` | Comma-separated protocols. The answer holds only releases of these. Without it, every protocol the key allows. |
-| `provider` | Comma-separated cloud drive providers, by the names under [Releases](#releases). The answer's `cloudshare` releases are only those on these drives, and releases of other protocols are unaffected, so a client that wants shares alone also sends `protocol=cloudshare`. An addon honours it for the kinds whose `searches` list it, and a client filters shares itself where they do not. |
+| `provider` | Comma-separated cloud drive providers, by the `id`s the manifest declares under `shares.providers`. The answer's `cloudshare` releases are only those on these drives, and releases of other protocols are unaffected, so a client that wants shares alone also sends `protocol=cloudshare`. An addon honours it for the kinds whose `searches` list it, and a client filters shares itself where they do not. |
 | `cursor` | The `pagination.nextCursor` of the previous page. |
 
 A client sends every identifier and descriptive field it knows that the manifest lists for the kind, and the addon uses the most precise it can. The kind is part of the search because the same words name an album and a song, a film and its series, and only the client knows which it wants. An addon never guesses it from the text.
@@ -92,7 +99,7 @@ A work often has several names, such as a film's original and English titles, an
 }
 ```
 
-The first page holds the releases of the sources the addon expects to serve the search best, and each next page those of the following sources. A client fetches the next page only while it has not found a release it accepts, so an addon that searches many sources searches only as many as the client needs. A page without `nextCursor` is the last. `failedSources` names, for display, the sources that failed for this page while others answered. Each page is a new search of its sources, and a cursor stays valid for at most fifteen minutes.
+The first page holds the releases of the sources the addon expects to serve the search best, and each next page those of the following sources. A client fetches the next page only while it has not found a release it accepts, so an addon that searches many sources searches only as many as the client needs. A page without `nextCursor` is the last. `failedSources` names, for display, the sources that failed for this page while others answered, by the same names as their releases' `source.name`. Each page is a new search of its sources, and a cursor stays valid for at most fifteen minutes.
 
 ## Releases
 
@@ -106,7 +113,7 @@ Every release has these fields, and the fields of its protocol in an object name
 | `kind` | The kind the addon found it for. |
 | `size` | Total bytes, when known. |
 | `publishedAt` | ISO 8601 UTC. |
-| `source` | `{ "id", "name" }` of the site or platform it came from. |
+| `source` | The place the release was published, which a person can recognise and visit, such as a tracker site, a Telegram channel, a music platform or a web site: `{ "id", "name", "url" }`. It is neither the addon nor the drive a share is on, which is `share.provider`. `id` is stable within the addon. `name` is the place's own name, with no platform prefix: a channel's title, or its `@handle` when the addon does not know the title. `url`, when known, is the place's home page, such as `https://t.me/<handle>` for a channel. An addon that is a single site may omit `source`. |
 | `infoUrl` | A page about the release, for a person. |
 | `subject` | The identifiers and fields of the work the addon matched it to, with the names of the search parameters, such as `{ "imdbId": "tt0944947", "season": 1, "episode": 2 }`. Absent when the addon matched it only by text. |
 | `expiresAt` | When its links stop working. A client that needs them later calls `GET /releases/{releaseId}`, or searches again when `releaseLookup` is false. |
@@ -119,7 +126,7 @@ Every release has these fields, and the fields of its protocol in an object name
 | `cloudshare` | `share` | `provider`, `url`, `passcode`, `name`, `shareKind` (`file`, `folder` or `collection`), `files`, `verifiedAt` |
 | `usenet` | `nzb` | `url`, `grabs`, `group`, `poster`, `files` |
 
-A `downloadFactor` of `0` is freeleech, and an `uploadFactor` of `2` double upload credit. A `file.url` is fetched without the addon's key: it carries its own authorization, expires at `expiresAt`, and names the file in `Content-Disposition`. A `cloudshare` provider is the drive the share lives on, one of `quark`, `115`, `aliyundrive`, `baidu`, `123pan`, `tianyi`, `mobile`, `uc`, `xunlei`, `pikpak` and `guangya`, and the addon has confirmed at search time that the share's root listing is readable and not empty.
+A `downloadFactor` of `0` is freeleech, and an `uploadFactor` of `2` double upload credit. A `file.url` is fetched without the addon's key: it carries its own authorization, expires at `expiresAt`, and names the file in `Content-Disposition`. A share's `provider` is the drive it lives on, as one of the `id`s the manifest declares under `shares.providers`, and the addon has confirmed at search time that the share's root listing is readable and not empty.
 
 `GET /releases/{releaseId}` returns one release as `GET /releases` would return it now: every field, with fresh links and current values such as seeders and leechers, read again from its source when the addon does not hold them. It answers `404` when the source no longer has the release.
 

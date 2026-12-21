@@ -539,6 +539,32 @@
                         }
                       }
                     },
+                    "shares": {
+                      "type": "object",
+                      "required": [
+                        "providers"
+                      ],
+                      "properties": {
+                        "providers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
                     "reach": {
                       "const": "aggregator"
                     },
@@ -825,7 +851,7 @@
             "schema": {
               "type": "string",
               "pattern": "^[a-z0-9]+(,[a-z0-9]+)*$",
-              "description": "Comma-separated cloud drive providers. Cloud shares on other drives are left out; releases of other protocols are unaffected."
+              "description": "Comma-separated cloud drive provider ids declared in the manifest under shares.providers. Cloud shares on other drives are left out; releases of other protocols are unaffected."
             },
             "required": false
           },
@@ -918,6 +944,9 @@
                                 "type": "string"
                               },
                               "name": {
+                                "type": "string"
+                              },
+                              "url": {
                                 "type": "string"
                               }
                             }
@@ -1332,6 +1361,9 @@
                           "type": "string"
                         },
                         "name": {
+                          "type": "string"
+                        },
+                        "url": {
                           "type": "string"
                         }
                       }

@@ -81,6 +81,15 @@ export function platformName(platform: string, locale: Locale = 'en') {
   if (!platform.startsWith('bt:')) return nameIn(music(platform).name, locale)
   return lookupSite(platform)?.name ?? platform
 }
+export function publishedAt(platform: string, locale: Locale) {
+  if (telegram(platform)) return { name: '@' + platform.slice(9), url: 'https://t.me/' + platform.slice(9) }
+  if (!platform.startsWith('bt:')) {
+    const definition = music(platform)
+    return { name: nameIn(definition.name, locale), url: definition.homepage }
+  }
+  const rule = lookupSite(platform)
+  return { name: rule?.name ?? platform, url: rule && (rule.vars['.Config.sitelink'] ?? rule.base) }
+}
 export async function view(c: C, row: Row) {
   const profile = (await connection(c, row))?.profile
   const channel = telegram(row.platform)

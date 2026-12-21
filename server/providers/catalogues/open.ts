@@ -4,6 +4,7 @@ import { type Catalogue, clean, endpoint, field, json, page, rows, song } from '
 export const openMusic: Catalogue[] = [
   {
     id: 'audius',
+    homepage: 'https://audius.co/',
     name: 'Audius',
     ...origins.audius,
     async search(q) {
@@ -24,6 +25,7 @@ export const openMusic: Catalogue[] = [
   },
   {
     id: 'jamendo',
+    homepage: 'https://www.jamendo.com/',
     name: 'Jamendo',
     ...origins.jamendo,
     credentials: ['clientId'],
@@ -51,6 +53,7 @@ export const openMusic: Catalogue[] = [
   },
   {
     id: 'ccmixter',
+    homepage: 'https://ccmixter.org/',
     name: 'ccMixter',
     ...origins.ccmixter,
     fileHeaders: () => ({ Referer: 'https://ccmixter.org/' }),
@@ -88,6 +91,7 @@ export const openMusic: Catalogue[] = [
   },
   {
     id: 'fma',
+    homepage: 'https://freemusicarchive.org/',
     name: 'Free Music Archive',
     ...origins.fma,
     signIn: 'https://freemusicarchive.org/login',
@@ -109,6 +113,7 @@ export const openMusic: Catalogue[] = [
   },
   {
     id: 'wikimediacommons',
+    homepage: 'https://commons.wikimedia.org/',
     name: 'Wikimedia Commons',
     ...origins.wikimediacommons,
     async search(q) {
@@ -146,6 +151,7 @@ export const openMusic: Catalogue[] = [
   },
   {
     id: 'opengameart',
+    homepage: 'https://opengameart.org/',
     name: 'OpenGameArt',
     ...origins.opengameart,
     async search(q) {
@@ -170,6 +176,7 @@ export const openMusic: Catalogue[] = [
   },
   {
     id: 'soundcloud',
+    homepage: 'https://soundcloud.com/',
     name: 'SoundCloud',
     ...origins.soundcloud,
     fileHeaders: ({ token }) => ({ Authorization: `OAuth ${token}` }),

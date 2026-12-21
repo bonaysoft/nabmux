@@ -2,17 +2,18 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { brand, repository } from '../shared/brand'
+import { driveNames } from '../shared/drives'
 import { allows, type C, digest, type Env, open, type Protocol, protocols, seal } from './auth'
 import { site, type Release as TrackerRelease } from './cardigann'
 import { music } from './definitions'
 import { localeOf } from './i18n'
-import { instance, platformName } from './indexers'
+import { instance, publishedAt } from './indexers'
 import { withExit } from './network'
 import type { SearchTrack } from './providers'
 import { type Match, matches, reread, verifiedShare } from './search'
 import { confirmed } from './share-check'
 import { musicCategory } from './source-order'
-import type { TelegramResult } from './telegram'
+import { drives, type TelegramResult } from './telegram'
 import { allProtocols, categories, enabled, type Kind, kindNames, type Query, routedKinds, serves } from './torznab'
 import { torrentLink, trackLink } from './tracks'
 
@@ -59,6 +60,9 @@ anynab.get('/manifest', async (c) => {
     auth: 'bearer',
     config: [],
     protocols: served,
+    ...(served.includes('cloudshare') && {
+      shares: { providers: [...drives].map((id) => ({ id, name: driveNames[localeOf(c)][id] })) },
+    }),
     searches: Object.fromEntries(
       kinds.map((kind) => [
         kind,
@@ -186,7 +190,7 @@ const iso = (date?: string) => (date && Number.isFinite(Date.parse(date)) ? new 
 
 async function present(c: C, hit: Match, wanted: Kind | undefined) {
   const { source: sourceId, platform, generation, revision, track } = hit
-  const source = { id: sourceId, name: platformName(platform, localeOf(c)) }
+  const source = { id: sourceId, ...publishedAt(platform, localeOf(c)) }
   const expiresAt = () => new Date(Date.now() + linkLifetime).toISOString()
   if ('delivery' in track) {
     const kind = wanted ?? kindOf(track.category)
@@ -307,7 +311,7 @@ anynab.get('/releases', async (c) => {
   return c.json({
     items,
     pagination,
-    failedSources: [...new Set(failedPlatforms.map((platform) => platformName(platform, locale)))],
+    failedSources: [...new Set(failedPlatforms.map((platform) => publishedAt(platform, locale).name))],
   })
 })
 
