@@ -3175,7 +3175,7 @@ test('[spec: anynab/names] several album, song and book names are each searched,
     expect(albums.filter((url) => url.includes('Artist Concert'))).toHaveLength(1)
     expect(albums.join()).not.toContain('Other')
     await searched('kind=song&artist=Artist&track=Song&track=Tune')
-    expect(provider.qq.mock.calls.map(([, q]) => q).sort()).toEqual(['Artist Song', 'Artist Tune'])
+    expect((provider.qq.mock.calls as unknown[][]).map(([, q]) => q).sort()).toEqual(['Artist Song', 'Artist Tune'])
     const books = await searched('kind=ebook&title=Story&title=Tale&author=Writer&author=Ghost')
     expect(books.filter((url) => url.includes('Story Writer'))).toHaveLength(1)
     expect(books.filter((url) => url.includes('Tale Writer'))).toHaveLength(1)
