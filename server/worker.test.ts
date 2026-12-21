@@ -3118,6 +3118,73 @@ test('[spec: anynab/providers] verify and return only the shares on the drives a
   }
 })
 
+test('[spec: anynab/names] a work named by several titles is searched by each and answered once', async () => {
+  const cookie = await owner()
+  const english = 'The Wandering Earth 2'
+  const asked: (string | null)[] = []
+  const upstream = telegramUpstream({
+    channel: (channel, q) => {
+      asked.push(q)
+      const title = [english, movieTitle].find((name) => q?.startsWith(name))
+      return telegramPage(channel, title ?? '')
+    },
+  })
+  const check = vi.spyOn(shareCheck, 'confirmed').mockResolvedValue({ verifiedAt: new Date().toISOString() })
+  try {
+    await saveChannel(cookie)
+    const key = await clientKey(cookie, ['cloudshare', 'torrent'])
+    const search = async (query: string) => {
+      asked.length = 0
+      return items(`kind=movie&${query}`, key)
+    }
+    const links = (found: Item[]) => found.map((item) => item.share?.url ?? item.torrent?.magnetUri).sort()
+    const both = await search(`title=${english}&title=${movieTitle}`)
+    expect(asked.sort()).toEqual([english, movieTitle])
+    expect(links(both)).toEqual([
+      'https://pan.quark.cn/s/abcdef012345',
+      'https://www.alipan.com/s/AbC1234DefG',
+      magnetLink,
+    ])
+    expect(links(await search(`title=${movieTitle}`))).toEqual(links(both))
+    await search(`title=${english}&title=${movieTitle}&provider=quark&protocol=cloudshare`)
+    expect(asked.sort()).toEqual([`${english} quark`, `${movieTitle} quark`])
+    await search(`title=${english}&title=${movieTitle}&provider=quark`)
+    expect(asked.sort()).toEqual([english, movieTitle])
+    await search('title=Alpha&title=alpha&title=Beta&title=Gamma&title=Delta')
+    expect(asked.sort()).toEqual(['Alpha', 'Beta', 'Gamma'])
+  } finally {
+    check.mockRestore()
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: anynab/names] several album, song and book names are each searched, with one artist or author', async () => {
+  const { cookie, key, upstream, save } = await trackers()
+  try {
+    await save(archive)
+    await add(cookie)
+    upstream.mockImplementation(archiveAndBooks)
+    const searched = async (query: string) => {
+      upstream.mockClear()
+      provider.qq.mockClear()
+      await everyPage(query, key)
+      return upstream.mock.calls.map(([url]) => decodeURIComponent(String(url)).replaceAll('+', ' '))
+    }
+    const albums = await searched('kind=album&artist=Artist&artist=Other&album=Live&album=Concert')
+    expect(albums.filter((url) => url.includes('Artist Live'))).toHaveLength(1)
+    expect(albums.filter((url) => url.includes('Artist Concert'))).toHaveLength(1)
+    expect(albums.join()).not.toContain('Other')
+    await searched('kind=song&artist=Artist&track=Song&track=Tune')
+    expect(provider.qq.mock.calls.map(([, q]) => q).sort()).toEqual(['Artist Song', 'Artist Tune'])
+    const books = await searched('kind=ebook&title=Story&title=Tale&author=Writer&author=Ghost')
+    expect(books.filter((url) => url.includes('Story Writer'))).toHaveLength(1)
+    expect(books.filter((url) => url.includes('Tale Writer'))).toHaveLength(1)
+    expect(books.join()).not.toContain('Ghost')
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
 test('[spec: anynab/access] only a client key in the header searches, and only known versions are answered', async () => {
   const cookie = await owner()
   const [found] = await recordings('kind=song&q=Song', 'netease')

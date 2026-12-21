@@ -194,13 +194,13 @@ const keywords = new Map([
   ['tianyi', ['cloud.189']],
   ['uc', ['drive.uc']],
 ])
-export function channelQueries(q: string, wanted?: string[], plainToo = false) {
+export function channelQueries(q: string, wanted?: string[], plainToo = false, budget = 3) {
   const known = [...new Set(wanted)].filter((id) => drives.has(id))
   if (!known.length || known.length === drives.size) return [q]
   const plain = plainToo || known.some((id) => !keywords.has(id))
   const words = known.flatMap((id) => keywords.get(id) ?? [])
   const queries = (plain ? [q] : []).concat(words.map((word) => q + ' ' + word))
-  return queries.length > 3 ? [q] : queries
+  return queries.length > budget ? [q] : queries
 }
 async function fetchChannel(platform: string, search: string | undefined) {
   const url = 'https://t.me/s/' + platform.slice(9) + (search ? '?q=' + encodeURIComponent(search) : '')
@@ -214,10 +214,10 @@ async function fetchChannel(platform: string, search: string | undefined) {
   }
   return response.text()
 }
-export async function searchChannel(platform: string, q?: string, wanted?: string[], plainToo = false) {
+export async function searchChannel(platform: string, q?: string, wanted?: string[], plainToo = false, budget = 3) {
   if (!telegram(platform)) throw new HTTPException(400)
   const pages = await Promise.allSettled(
-    (q ? channelQueries(splitYear(q).title, wanted, plainToo) : [q]).map(async (search) =>
+    (q ? channelQueries(splitYear(q).title, wanted, plainToo, budget) : [q]).map(async (search) =>
       parseChannel(await fetchChannel(platform, search), q),
     ),
   )

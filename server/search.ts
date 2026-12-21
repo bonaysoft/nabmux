@@ -24,6 +24,7 @@ export type Match = {
   share?: Share
 }
 const cached = searchCache<Match[]>()
+const channelBudget = 3
 async function catalogue(
   c: C,
   row: Awaited<ReturnType<typeof rows>>[number],
@@ -33,13 +34,16 @@ async function catalogue(
   const { id: source, platform, generation } = row
   const { q, mode, season, ep } = query
   if (telegram(platform)) {
-    return (await searchChannel(platform, q, query.providers, query.protocols.includes('torrent'))).map((track) => ({
-      source,
-      platform,
-      generation,
-      revision: currentRevision(),
-      track,
-    }))
+    const budget = Math.floor(channelBudget / (1 + (query.aliases?.length ?? 0)))
+    return (await searchChannel(platform, q, query.providers, query.protocols.includes('torrent'), budget)).map(
+      (track) => ({
+        source,
+        platform,
+        generation,
+        revision: currentRevision(),
+        track,
+      }),
+    )
   }
   if (platform.startsWith('bt:')) {
     if (directOnly(platform) && row.exit_name !== 'direct') throw new HTTPException(403)
@@ -106,51 +110,62 @@ export async function matches(c: C, query: Query) {
   if (!active.length) return { hits: [], failed: [], failedPlatforms: [], tunnelFailures: [], expired, next }
   const slots = Array.from({ length: batch === undefined ? 6 : batchSize }, () => Promise.resolve())
   let nextSlot = 0
+  const variants = [query, ...(query.aliases ?? []).map((alias) => ({ ...query, ...alias }))]
   const pages = await Promise.allSettled(
     active.map(async (row) => {
-      const run = () =>
-        withRecovery(c, row, () => withExit(c, row.exit_name, () => catalogue(c, row, query, cat), row.revision))
-      const load = () => {
-        if (!telegram(row.platform)) return run()
-        const slot = nextSlot++ % slots.length
-        const page = slots[slot].then(run)
-        slots[slot] = page.then(
-          () => {},
-          () => {},
-        )
-        return page
-      }
-      if ((batch === undefined && !telegram(row.platform)) || row.search_failures) return load()
-      const source = await digest(
-        JSON.stringify([
-          row.id,
-          row.platform,
-          row.generation,
-          row.revision,
-          row.exit_name,
-          row.credentials_encrypted,
-          c.req.header('Authorization'),
-          c.req.query('apikey'),
-        ]),
-      )
-      const { artist, album, track, season, ep } = query
-      return cached(
-        source,
-        JSON.stringify([
-          mode,
-          q,
-          cat,
-          season,
-          ep,
-          artist,
-          album,
-          track,
-          telegram(row.platform) && [query.providers, query.protocols.includes('torrent')],
-        ]),
-        load,
-      )
+      const found = await Promise.allSettled(variants.map((variant) => search(row, variant)))
+      const failure = found.find((page) => page.status === 'rejected')
+      if (failure && found.every((page) => page.status === 'rejected')) throw failure.reason
+      const unique = new Map<string, Match>()
+      for (const page of found)
+        if (page.status === 'fulfilled')
+          for (const hit of page.value) unique.set(hit.track.id, unique.get(hit.track.id) ?? hit)
+      return [...unique.values()]
     }),
   )
+  async function search(row: (typeof active)[number], query: Query) {
+    const run = () =>
+      withRecovery(c, row, () => withExit(c, row.exit_name, () => catalogue(c, row, query, cat), row.revision))
+    const load = () => {
+      if (!telegram(row.platform)) return run()
+      const slot = nextSlot++ % slots.length
+      const page = slots[slot].then(run)
+      slots[slot] = page.then(
+        () => {},
+        () => {},
+      )
+      return page
+    }
+    if ((batch === undefined && !telegram(row.platform)) || row.search_failures) return load()
+    const source = await digest(
+      JSON.stringify([
+        row.id,
+        row.platform,
+        row.generation,
+        row.revision,
+        row.exit_name,
+        row.credentials_encrypted,
+        c.req.header('Authorization'),
+        c.req.query('apikey'),
+      ]),
+    )
+    const { artist, album, track, season, ep } = query
+    return cached(
+      source,
+      JSON.stringify([
+        mode,
+        query.q,
+        cat,
+        season,
+        ep,
+        artist,
+        album,
+        track,
+        telegram(row.platform) && [query.providers, query.protocols.includes('torrent'), variants.length],
+      ]),
+      load,
+    )
+  }
   const failed: string[] = []
   const failedPlatforms: string[] = []
   const tunnelFailures: string[] = []

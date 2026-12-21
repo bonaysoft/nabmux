@@ -108,3 +108,9 @@ test('[spec: anynab/providers] narrow the channel query by drive keyword and fal
   ])
   expect(channelQueries('庆余年', ['quark', 'xunlei', 'baidu', 'uc'])).toEqual(['庆余年'])
 })
+
+test('[spec: anynab/names] each of several titles gets its share of the three channel searches', () => {
+  expect(channelQueries('庆余年', ['quark'], true, 1)).toEqual(['庆余年'])
+  expect(channelQueries('庆余年', ['quark'], false, 1)).toEqual(['庆余年 quark'])
+  expect(channelQueries('庆余年', ['aliyundrive'], false, 1)).toEqual(['庆余年'])
+})
