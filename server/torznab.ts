@@ -24,6 +24,7 @@ export type Query = {
   cat: number[]
   wholeAlbums: boolean
   protocols: Protocol[]
+  providers?: string[]
   source?: string
   indexer?: string
   batch?: number

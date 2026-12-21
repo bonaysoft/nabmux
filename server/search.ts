@@ -33,7 +33,7 @@ async function catalogue(
   const { id: source, platform, generation } = row
   const { q, mode, season, ep } = query
   if (telegram(platform)) {
-    return (await searchChannel(platform, q)).map((track) => ({
+    return (await searchChannel(platform, q, query.providers, query.protocols.includes('torrent'))).map((track) => ({
       source,
       platform,
       generation,
@@ -66,6 +66,9 @@ async function catalogue(
     .slice(0, 30)
     .map((track) => ({ source, platform, generation, revision: currentRevision(), track }))
 }
+
+export const reread = (c: C, row: Awaited<ReturnType<typeof rows>>[number], query: Query) =>
+  withRecovery(c, row, () => withExit(c, row.exit_name, () => catalogue(c, row, query, query.cat), row.revision))
 
 export async function matches(c: C, query: Query) {
   const { q, mode, cat: requested, batch, wholeAlbums: album } = query
@@ -131,7 +134,21 @@ export async function matches(c: C, query: Query) {
         ]),
       )
       const { artist, album, track, season, ep } = query
-      return cached(source, JSON.stringify([mode, q, cat, season, ep, artist, album, track]), load)
+      return cached(
+        source,
+        JSON.stringify([
+          mode,
+          q,
+          cat,
+          season,
+          ep,
+          artist,
+          album,
+          track,
+          telegram(row.platform) && [query.providers, query.protocols.includes('torrent')],
+        ]),
+        load,
+      )
     }),
   )
   const failed: string[] = []
@@ -143,6 +160,8 @@ export async function matches(c: C, query: Query) {
         if ('delivery' in track) {
           const delivery = track.delivery === 'magnet' ? 'torrent' : 'cloudshare'
           if (!query.protocols.includes(delivery) || !accepts(cat, track.category[0])) return false
+          if (query.providers && track.delivery === 'cloudshare' && !query.providers.includes(track.provider))
+            return false
           return video.matches(track.title)
         }
         if ('category' in track && mode === 'music') return track.category.some(musicCategory)

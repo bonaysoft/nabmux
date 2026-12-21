@@ -183,6 +183,25 @@ export function parseChannel(html: string, q?: string) {
   })
   return items
 }
+export const drives = new Set(hosts.values())
+const keywords = new Map([
+  ['quark', ['quark']],
+  ['xunlei', ['xunlei']],
+  ['baidu', ['baidu']],
+  ['aliyundrive', ['alipan', 'aliyundrive']],
+  ['pikpak', ['mypikpak']],
+  ['guangya', ['guangyapan']],
+  ['tianyi', ['cloud.189']],
+  ['uc', ['drive.uc']],
+])
+export function channelQueries(q: string, wanted?: string[], plainToo = false) {
+  const known = [...new Set(wanted)].filter((id) => drives.has(id))
+  if (!known.length || known.length === drives.size) return [q]
+  const plain = plainToo || known.some((id) => !keywords.has(id))
+  const words = known.flatMap((id) => keywords.get(id) ?? [])
+  const queries = (plain ? [q] : []).concat(words.map((word) => q + ' ' + word))
+  return queries.length > 3 ? [q] : queries
+}
 async function fetchChannel(platform: string, search: string | undefined) {
   const url = 'https://t.me/s/' + platform.slice(9) + (search ? '?q=' + encodeURIComponent(search) : '')
   const response = await privateTrackerFetch('https://t.me', url, {
@@ -195,10 +214,12 @@ async function fetchChannel(platform: string, search: string | undefined) {
   }
   return response.text()
 }
-export async function searchChannel(platform: string, q?: string) {
+export async function searchChannel(platform: string, q?: string, wanted?: string[], plainToo = false) {
   if (!telegram(platform)) throw new HTTPException(400)
   const pages = await Promise.allSettled(
-    [q && splitYear(q).title].map(async (search) => parseChannel(await fetchChannel(platform, search), q)),
+    (q ? channelQueries(splitYear(q).title, wanted, plainToo) : [q]).map(async (search) =>
+      parseChannel(await fetchChannel(platform, search), q),
+    ),
   )
   const items = new Map<string, TelegramResult>()
   for (const page of pages)

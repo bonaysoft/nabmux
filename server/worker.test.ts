@@ -1763,6 +1763,7 @@ test('[spec: native/delivery] aggregate direct trackers, seal private links and 
   }
   expect(directory.directory.filter((d) => d.id.startsWith('bt:NabMux:1:'))).toHaveLength(65)
   const passkey = 'private-scene-key'
+  const listing = { seeders: 12, listed: true }
   const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(String(input))
     if (url.hostname === 'subsplease.org')
@@ -1777,7 +1778,9 @@ test('[spec: native/delivery] aggregate direct trackers, seal private links and 
     if (url.hostname !== 'scenehd.org' || url.searchParams.get('passkey') !== passkey) throw Error('Unexpected request')
     if (url.pathname === '/download.php') return new Response(torrent)
     return Response.json([
-      { id: 1, name: 'Ubuntu.Private', category: 5, seeders: 12 },
+      ...(listing.listed && !decodeURIComponent(url.search).includes('Ubuntu.Private')
+        ? [{ id: 1, name: 'Ubuntu.Private', category: 5, seeders: listing.seeders }]
+        : []),
       { id: 2, name: passkey, category: 5 },
     ])
   })
@@ -1827,13 +1830,21 @@ test('[spec: native/delivery] aggregate direct trackers, seal private links and 
     expect(again.map((item) => item.id).sort()).toEqual(found.map((item) => item.id).sort())
     // [spec: anynab/lookup]
     const lookup = (id: string, credential = key) => anynab(`/releases/${encodeURIComponent(id)}`, credential)
+    listing.seeders = 30
     const refreshed = (await (await lookup(scene?.id)).json()) as Item
-    expect(refreshed).toMatchObject({ id: scene?.id, protocol: 'torrent', title: 'Ubuntu.Private', kind: 'tv' })
+    expect(refreshed).toEqual({
+      ...scene,
+      expiresAt: expect.any(String),
+      torrent: { ...scene?.torrent, seeders: 30, torrentUrl: expect.any(String) },
+    })
     expect(refreshed.torrent.torrentUrl).not.toBe(scene?.torrent.torrentUrl)
     expect(await (await call(new URL(refreshed.torrent.torrentUrl).pathname)).text()).toBe(torrent)
     expect((await lookup(anime?.id)).status).toBe(200)
     const cloudOnly = await clientKey(cookie, ['cloudshare'])
     expect((await lookup(scene?.id, cloudOnly)).status).toBe(404)
+    listing.listed = false
+    expect((await lookup(scene?.id)).status).toBe(404)
+    listing.listed = true
     await change(cookie, ids[0], false)
     expect((await call(links[index])).status).toBe(410)
     expect((await lookup(scene?.id)).status).toBe(404)
@@ -2916,11 +2927,15 @@ test('[spec: anynab/manifest] describe protocols and searches for the key, or fo
     expect(Object.keys(anonymous.searches)).toEqual(['song'])
     await saveChannel(cookie)
     const video = { movie: ['q', 'title', 'year'], tv: ['q', 'title', 'season', 'episode'] }
-    expect(await manifest()).toMatchObject({ protocols: ['torrent', 'http', 'cloudshare'], searches: video })
+    const shareSearches = {
+      movie: [...video.movie, 'provider'],
+      tv: [...video.tv, 'provider'],
+    }
+    expect(await manifest()).toMatchObject({ protocols: ['torrent', 'http', 'cloudshare'], searches: shareSearches })
     expect(await manifest('client')).toMatchObject({ protocols: ['torrent', 'http'], searches: { ...video, ...music } })
     const shares = await manifest(await clientKey(cookie, ['cloudshare']))
     expect(shares.protocols).toEqual(['cloudshare'])
-    expect(Object.keys(shares.searches).sort()).toEqual(['movie', 'tv'])
+    expect(shares.searches).toEqual(shareSearches)
     expect((await manifest(await clientKey(cookie, ['http']))).searches).toEqual(music)
     expect((await manifest()).id).toBe(anonymous.id)
     const refused = await anynab('/manifest', 'not-a-key')
@@ -3022,7 +3037,11 @@ test('[spec: anynab/lookup] a looked-up recording or share comes back with fresh
     const response = await lookup(found.id)
     expect(response.status).toBe(200)
     const refreshed = (await response.json()) as Item
-    expect(refreshed).toMatchObject({ id: found.id, title: found.title, file: { quality: found.file.quality } })
+    expect(refreshed).toEqual({
+      ...found,
+      expiresAt: expect.any(String),
+      file: { ...found.file, url: expect.any(String) },
+    })
     expect(refreshed.file.url).not.toBe(found.file.url)
     const token = new URL(refreshed.file.url).pathname.slice(4)
     expect((await call('/admin/tracks', { token, quality: 'lossless' }, '', cookie)).status).toBe(200)
@@ -3031,11 +3050,11 @@ test('[spec: anynab/lookup] a looked-up recording or share comes back with fresh
     const shares = await items(`kind=movie&title=${movieTitle}`, key)
     const share = shares.find((item) => item.protocol === 'cloudshare')
     const magnet = shares.find((item) => item.protocol === 'torrent')
-    expect(await (await lookup(share?.id, key)).json()).toMatchObject({
-      id: share?.id,
-      share: { url: share?.share.url, verifiedAt: expect.any(String) },
+    expect(await (await lookup(share?.id, key)).json()).toEqual({
+      ...share,
+      share: { ...share?.share, verifiedAt: expect.any(String) },
     })
-    expect(await (await lookup(magnet?.id, key)).json()).toMatchObject({ id: magnet?.id, torrent: magnet?.torrent })
+    expect(await (await lookup(magnet?.id, key)).json()).toEqual(magnet)
     expect((await lookup(share?.id)).status).toBe(404)
     expect((await lookup(found.id, key)).status).toBe(404)
     for (const garbage of ['garbage', `${share?.id}x`, 'a.b']) expect((await lookup(garbage, key)).status).toBe(404)
@@ -3044,6 +3063,57 @@ test('[spec: anynab/lookup] a looked-up recording or share comes back with fresh
     await change(cookie, 'netease')
     expect((await lookup(found.id)).status).toBe(404)
   } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: anynab/providers] verify and return only the shares on the drives a client names', async () => {
+  const cookie = await owner()
+  const asked: (string | null)[] = []
+  const upstream = telegramUpstream({
+    channel: (_channel, q) => {
+      asked.push(q)
+      return new Response(`<section class="tgme_channel_history"><div class="tgme_widget_message_text">
+      ${movieTitle} 2160p<br/><a href="https://pan.quark.cn/s/AbC1234DefG">q</a><br/>
+      <a href="https://pan.xunlei.com/s/AbC1234DefG">x</a><br/>
+      <a href="https://115.com/s/AbC1234DefG">115</a><br/>
+      <a href="${magnetLink}">m</a></div></section>`)
+    },
+  })
+  const check = vi.spyOn(shareCheck, 'confirmed').mockResolvedValue({ verifiedAt: new Date().toISOString() })
+  try {
+    await saveChannel(cookie)
+    const key = await clientKey(cookie, ['cloudshare', 'torrent'])
+    const search = async (extra = '') => {
+      asked.length = 0
+      check.mockClear()
+      return items(`kind=movie&title=${movieTitle}${extra}`, key)
+    }
+    const drives = (found: Item[]) => found.flatMap((item) => item.share?.provider ?? []).sort()
+    const magnets = (found: Item[]) => found.filter((item) => item.protocol === 'torrent')
+    const all = await search()
+    expect(drives(all)).toEqual(['115', 'quark', 'xunlei'])
+    expect(asked).toEqual([movieTitle])
+    expect(check).toHaveBeenCalledTimes(3)
+    const quark = await search('&provider=quark')
+    expect(drives(quark)).toEqual(['quark'])
+    expect(magnets(quark)).toEqual(magnets(all))
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(check.mock.calls[0][0]).toMatchObject({ provider: 'quark' })
+    expect(asked).toEqual([movieTitle, `${movieTitle} quark`])
+    const sharesOnly = await search('&provider=quark&protocol=cloudshare')
+    expect(sharesOnly.map((item) => item.share.provider)).toEqual(['quark'])
+    expect(asked).toEqual([`${movieTitle} quark`])
+    expect(drives(await search('&provider=xunlei,115&protocol=cloudshare'))).toEqual(['115', 'xunlei'])
+    expect(asked).toEqual([movieTitle, `${movieTitle} xunlei`])
+    const unknown = await search('&provider=nonsense')
+    expect(drives(unknown)).toEqual([])
+    expect(magnets(unknown)).toEqual(magnets(all))
+    expect(check).not.toHaveBeenCalled()
+    for (const bad of ['&provider=', '&provider=Quark', '&provider=quark,,xunlei'])
+      expect((await anynab(`/releases?kind=movie&title=${movieTitle}${bad}`, key)).status, bad).toBe(400)
+  } finally {
+    check.mockRestore()
     upstream.mockRestore()
   }
 })
