@@ -364,9 +364,10 @@ anynab.get('/releases/:releaseId', async (c) => {
     const [, , , key, terms] = found
     for (const q of new Set([terms, words(...terms.split(/[^\p{L}\p{N}]+/u)), workTitle(terms)])) {
       if (!q || track) continue
-      for (const { track: listed } of await search(q))
-        if (!track && !('artists' in listed) && !('delivery' in listed) && (await torrentKey(listed)) === key)
-          track = listed
+      const listed: TrackerRelease[] = []
+      for (const { track: item } of await search(q))
+        if (!('artists' in item) && !('delivery' in item) && (await torrentKey(item)) === key) listed.push(item)
+      track = listed.find((item) => item.title.startsWith(terms)) ?? listed[0]
     }
   }
   if (found[0] === 'telegram') {
@@ -383,7 +384,7 @@ anynab.get('/releases/:releaseId', async (c) => {
   if (found[0] === 'http') {
     const [, , , trackId, quality, terms] = found
     let listed: Match['track'] | undefined
-    for (const q of [trackSearches.has(row.platform) && `${row.platform}:track:${trackId}`, terms]) {
+    for (const q of [terms, trackSearches.has(row.platform) && `${row.platform}:track:${trackId}`]) {
       if (!q || listed) continue
       listed = (await search(q)).map((match) => match.track).find((t) => 'artists' in t && t.id === trackId)
     }
@@ -393,5 +394,5 @@ anynab.get('/releases/:releaseId', async (c) => {
   if (!track) throw new HTTPException(404)
   const [release] = await present(c, { ...hit, track }, kind)
   if (!release) throw new HTTPException(404)
-  return c.json(release)
+  return c.json({ ...release, id: releaseId })
 })

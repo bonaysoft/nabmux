@@ -1876,13 +1876,13 @@ test('[spec: anynab/release-id] a long tracker release keeps one short id while 
   const show = `Ubuntu ${'长'.repeat(150)} ${'Long Title '.repeat(10)}`.trim()
   const trackers = (count: number, host: string) =>
     Array.from({ length: count }, (_, i) => `&tr=${encodeURIComponent(`udp://${host}${i}.example.org:1337/announce`)}`)
-  const listing = { page: 'ubuntu', name: 'Ubuntu', trackers: trackers(60, 'first').join('') }
+  const listing = { show, page: 'ubuntu', name: 'Ubuntu', trackers: trackers(60, 'first').join('') }
   const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     if (url.hostname !== 'subsplease.org') throw Error('Unexpected request')
     const magnet = `magnet:?xt=urn:btih:${hash}&dn=${listing.name}&xl=1000${listing.trackers}`
     return Response.json({
-      release: { show, episode: '01', page: listing.page, downloads: [{ res: '1080', magnet }] },
+      release: { show: listing.show, episode: '01', page: listing.page, downloads: [{ res: '1080', magnet }] },
     })
   })
   try {
@@ -1916,6 +1916,9 @@ test('[spec: anynab/release-id] a long tracker release keeps one short id while 
     expect(refreshed).toMatchObject({ id: first.id, title: first.title, infoUrl: second.infoUrl })
     expect(refreshed.torrent.magnetUri).toContain('dn=Ubuntu.Fresh')
     expect(refreshed.torrent.torrentUrl).not.toBe(first.torrent.torrentUrl)
+    listing.show = 'Ubuntu Retitled'
+    const retitled = (await (await anynab(`/releases/${encodeURIComponent(first.id)}`, key)).json()) as Item
+    expect(retitled).toMatchObject({ id: first.id, title: '[SubsPlease] Ubuntu Retitled - 01 (1080p)' })
   } finally {
     upstream.mockRestore()
   }

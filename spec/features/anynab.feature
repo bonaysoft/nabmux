@@ -52,6 +52,7 @@ Feature: Search every release type through Anynab
     Given a tracker release with a long title and a magnet that lists many trackers
     When a client searches for it twice, and the tracker changes the magnet's trackers and the release's page in between
     Then every release id is at most 512 characters, and both searches give the release the same id
+    And looking it up by that id returns it under the same id with the links and title the source gives now
     And the protocol document states that limit for a release's id and for the id a lookup takes
 
   @anynab/sources
