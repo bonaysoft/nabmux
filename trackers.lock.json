@@ -2,24 +2,24 @@
   "releases": [
     {
       "source": "Jackett/Jackett",
-      "revision": "2781f752686cf00a6dcbe9ffdf0149ee6045b10a",
-      "sha256": "24c7e1499353830aac2203a384d82ae3f3ea32eb9e9b0085cc013b3fbb32dd18",
-      "count": 592,
-      "sites": 592
+      "revision": "c3bfb53d0e8564592b85b3009165fe35ed0567f2",
+      "sha256": "cc1c5eb0bcc74e6cbb00db8930560d9ee7eb0e05b9b66d34d3e9d96cd2375f2a",
+      "count": 593,
+      "sites": 593
     },
     {
       "source": "Prowlarr/Indexers",
-      "revision": "84efb4528e4121d43a692200a43c6be836dd8376",
-      "sha256": "02ac4e39a32ee0a9ddcc7a09f20866d5c24614806439b3dddf82f6aa370b7a14",
+      "revision": "de8b7fe0c354a3eb04ad8b8c9f553c01c4224178",
+      "sha256": "0901a2d337443e5636fb4e592beee2c772119f0a74c48029aa41ec1635ced7a9",
       "count": 587,
-      "sites": 586
+      "sites": 587
     }
   ],
-  "sites": 594,
+  "sites": 595,
   "access": {
-    "public": 86,
-    "private": 448,
-    "semi-private": 60
+    "public": 85,
+    "private": 451,
+    "semi-private": 59
   },
-  "publicVersions": 166
+  "publicVersions": 164
 }
