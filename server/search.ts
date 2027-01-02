@@ -1,5 +1,6 @@
 import { HTTPException } from 'hono/http-exception'
 import { type C, digest } from './auth'
+import { isBookRelease } from './books'
 import { accepts, directOnly, type Release, searchSite } from './cardigann'
 import { TrackerLoginError } from './cardigann/transport'
 import { music } from './definitions'
@@ -172,6 +173,7 @@ export async function matches(c: C, query: Query) {
   const lists = pages.map((page, i) => {
     if (page.status === 'fulfilled')
       return page.value.filter(({ track }) => {
+        if (isBookRelease(track) && !query.protocols.includes(track.http ? 'http' : 'torrent')) return false
         if ('delivery' in track) {
           const delivery = track.delivery === 'magnet' ? 'torrent' : 'cloudshare'
           if (!query.protocols.includes(delivery) || !accepts(cat, track.category[0])) return false

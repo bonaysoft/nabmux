@@ -1,4 +1,5 @@
 import { categoriesOf } from '../../shared/catalog'
+import { bookAdapters } from '../books'
 import { browserSignIn, type Rule } from '../cardigann/rules'
 import { addCookies, credentialSchema } from '../cardigann/session'
 import { type Cookies, decode, request } from '../cardigann/transport'
@@ -44,33 +45,82 @@ for (const adapter of [...families, ...apiSites, ...privateSites, ...publicSites
     search: { paths: [], keywordsfilters: [], inputs: {}, rows: { selector: '' }, fields: {} },
   })
 }
-export const nativeDirectory = [...nativeRules].map(([id, r]) => ({
-  id,
-  name: r.name,
+for (const adapter of bookAdapters) {
+  const key = 'bt:Book:1:' + adapter.id
+  if (nativeRules.has(key)) throw Error('Duplicate book adapter: ' + adapter.id)
+  nativeRules.set(key, {
+    id: adapter.id,
+    base: adapter.base,
+    name: adapter.name,
+    fields: [],
+    probe: adapter.probe,
+    encoding: 'utf-8',
+    categories: [{ code: 7020, id: '7020', cat: 'Books' }],
+    login: undefined,
+    privateHash: true,
+    route: undefined,
+    action: undefined,
+    mirrors: undefined,
+    vars: { '.Config.sitelink': adapter.homepage },
+    requestDelay: undefined,
+    download: undefined,
+    search: {
+      paths: [],
+      keywordsfilters: [],
+      inputs: {},
+      rows: { selector: '' },
+      fields: {},
+      headers: adapter.headers
+        ? Object.fromEntries(Object.entries(adapter.headers).map(([key, value]) => [key, [value]]))
+        : undefined,
+    },
+  })
+}
+export const nativeDirectory = [...nativeRules]
+  .filter(([id]) => adapters.has(id))
+  .map(([id, r]) => ({
+    id,
+    name: r.name,
+    type: 'site',
+    access: adapters.get(id)!.access,
+    home: adapters.get(id)!.base,
+    categories: categoriesOf(adapters.get(id)!.categories),
+    fields: r.fields,
+    auth: r.login?.method,
+    required: !!r.login,
+    probe: r.probe,
+    qualities: [],
+    importable: false,
+    browserSync: browserSignIn(r),
+    signIn: browserSignIn(r) ? r.base : undefined,
+  }))
+export const bookDirectory = bookAdapters.map((adapter) => ({
+  id: 'bt:Book:1:' + adapter.id,
+  name: adapter.name,
   type: 'site',
-  access: adapters.get(id)!.access,
-  home: adapters.get(id)!.base,
-  categories: categoriesOf(adapters.get(id)!.categories),
-  fields: r.fields,
-  auth: r.login?.method,
-  required: !!r.login,
-  probe: r.probe,
+  access: 'public',
+  home: adapter.base,
+  categories: categoriesOf([7020]),
+  fields: [],
+  auth: undefined,
+  required: false,
+  probe: adapter.probe,
   qualities: [],
   importable: false,
-  browserSync: browserSignIn(r),
-  signIn: browserSignIn(r) ? r.base : undefined,
+  browserSync: false,
+  signIn: undefined,
 }))
 export function nativeAccount(rule: Rule, input: unknown) {
   return Object.fromEntries(Object.entries(credentialSchema(rule.fields).parse(input)).map(([k, v]) => [k, v ?? '']))
 }
-export function destination(adapter: Adapter, value?: string) {
+export function destination(adapter: Pick<Adapter, 'base' | 'hosts'>, value?: string) {
   if (!value) return
   const url = URL.parse(value, adapter.base)
   if (!url || url.port || url.username || url.password || url.protocol !== 'https:' || url.href.length > 4096) return
-  if (url.origin === new URL(adapter.base).origin || adapter.hosts?.includes(url.hostname)) return url.href
+  if (url.origin === URL.parse(adapter.base)?.origin || adapter.hosts?.includes(url.hostname)) return url.href
 }
 export function context(
-  adapter: Adapter,
+  adapter: Pick<Adapter, 'base' | 'hosts'>,
   rule: Rule,
   account: unknown,
   q = '',
@@ -80,7 +130,8 @@ export function context(
   const jars = new Map<string, Cookies>()
   const jar: Cookies = new Map()
   if (credentials.cookie) addCookies(jar, credentials.cookie)
-  jars.set(new URL(rule.base).origin, jar)
+  const baseOrigin = URL.parse(rule.base)?.origin ?? ''
+  jars.set(baseOrigin, jar)
   const secrets = new Set([...Object.values(credentials), ...jar.values()])
   return {
     secrets,
@@ -91,8 +142,8 @@ export function context(
     async request(path, options = {}) {
       const href = destination(adapter, path)
       if (!href) throw Error('Invalid tracker destination')
-      const origin = new URL(href).origin
-      const scoped = origin === new URL(rule.base).origin ? rule : { ...rule, base: origin + '/' }
+      const origin = URL.parse(href)?.origin ?? ''
+      const scoped = origin === baseOrigin ? rule : { ...rule, base: origin + '/' }
       if (!jars.has(origin)) jars.set(origin, new Map())
       const body = options.body ?? (options.method === 'POST' ? '' : undefined)
       for (const [key, value] of Object.entries(options.headers ?? {})) {

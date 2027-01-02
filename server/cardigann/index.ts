@@ -1,3 +1,6 @@
+import { bookAdapter, bookRelease, resolveBookDeliveries } from '../books'
+import { bookContext } from '../books/context'
+import type { BookMeta, TorrentSelection } from '../books/types'
 import { adapters, context, destination } from '../native'
 import { type Approval, performAction } from './actions'
 import { site, sites } from './registry'
@@ -28,8 +31,8 @@ export function browserSites() {
       return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : x[2] - y[2]
     })
   for (const [id, rule] of ordered) {
-    const host = new URL(rule.base).hostname
-    if (hosts.has(host)) continue
+    const host = URL.parse(rule.base)?.hostname
+    if (!host || hosts.has(host)) continue
     hosts.add(host)
     signInSites.push([id, rule])
   }
@@ -38,9 +41,9 @@ export function browserSites() {
 const cookieName = /^[\w.-]+$/
 const cookieValue = /^[!-:<-~]+$/
 export function browserCookie(rule: Rule, read: SignedIn) {
-  const pairs = Object.entries(read(new URL(rule.base).hostname)).filter(
-    ([name, value]) => cookieName.test(name) && cookieValue.test(value),
-  )
+  const host = URL.parse(rule.base)?.hostname
+  if (!host) return null
+  const pairs = Object.entries(read(host)).filter(([name, value]) => cookieName.test(name) && cookieValue.test(value))
   const header = pairs.map(([name, value]) => `${name}=${value}`).join('; ')
   return pairs.length && pairs.length <= 64 && header.length <= 8192 ? header : null
 }
@@ -108,7 +111,12 @@ function release(rule: Rule, read: Reader, context: Vars, url: string, cat: numb
     leechers: count(row.leechers),
   }
 }
-export type Release = NonNullable<ReturnType<typeof release>> & { privateMagnet?: string }
+export type Release = NonNullable<ReturnType<typeof release>> & {
+  privateMagnet?: string
+  book?: BookMeta
+  selection?: TorrentSelection
+  http?: { url: string; fileName?: string; contentType?: string }
+}
 async function protect(rule: Rule, hit: Release, values: string[]) {
   if (rule.login) {
     if (!hit.download && rule.privateHash && hit.magnet) hit.privateMagnet = hit.magnet.split('&')[0]
@@ -117,7 +125,8 @@ async function protect(rule: Rule, hit: Release, values: string[]) {
     const secrets = [...values]
     for (const value of [hit.download, hit.details]) {
       if (!value) continue
-      const url = new URL(value)
+      const url = URL.parse(value)
+      if (!url) continue
       for (const [key, part] of url.searchParams)
         if (/key|auth|pass|token|secret|session|cookie/i.test(key)) secrets.push(part)
       secrets.push(...url.pathname.split('/').filter((v) => v.length >= 24))
@@ -139,6 +148,20 @@ export async function searchSite(
   query: Vars = {},
 ) {
   const rule = site(platform)
+  const book = bookAdapter(platform)
+  if (book) {
+    if (!accepts(cat, 7020)) return []
+    const ctx = bookContext(book, q, cat)
+    const listed = (await book.search(ctx)).filter((hit) => hit.id && hit.title && hit.title.length <= 512)
+    if (probe) return listed.slice(0, 1).map((hit) => bookRelease(hit))
+    if (!listed.length) return []
+    const deliveries = await resolveBookDeliveries(platform, book, ctx, listed)
+    const releases: Release[] = []
+    listed.forEach((hit, i) => {
+      for (const delivery of deliveries[i] ?? []) releases.push(bookRelease(hit, delivery))
+    })
+    return releases.slice(0, 300)
+  }
   const adapter = adapters.get(platform)
   if (adapter) {
     const ctx = context(adapter, rule, account, q, cat)
@@ -251,6 +274,16 @@ function redirectMagnet(rule: Rule, value: string) {
 }
 export async function deliver(platform: string, value: string, account?: unknown, approval?: Approval) {
   const rule = site(platform)
+  if (bookAdapter(platform)) {
+    const location = magnet(value) ? value : undefined
+    const href = URL.parse(value)
+    const target = location ?? (href?.protocol === 'https:' && !href.username && !href.password ? href.href : undefined)
+    if (!target) throw Error('Invalid book delivery')
+    return new Response(null, {
+      status: 302,
+      headers: { Location: target, 'Cache-Control': 'private, no-store' },
+    })
+  }
   const adapter = adapters.get(platform)
   if (adapter) {
     const ctx = context(adapter, rule, account)
@@ -267,7 +300,8 @@ export async function deliver(platform: string, value: string, account?: unknown
   if (immediate) return immediate
   const initial = target(rule, value)
   if (!initial) throw Error('Invalid download URL')
-  const original = new URL(initial)
+  const original = URL.parse(initial)
+  if (!original) throw Error('Invalid download URL')
   const vars: Vars = {
     ...rule.vars,
     ...jar?.vars,
@@ -292,7 +326,8 @@ export async function deliver(platform: string, value: string, account?: unknown
       : render(before.path ?? '', vars)
     const next = target(rule, path)
     if (!next || before.method !== 'get') throw Error('Invalid download step')
-    const ref = new URL(next)
+    const ref = URL.parse(next)
+    if (!ref) throw Error('Invalid download step')
     for (const [name, pattern] of Object.entries(before.inputs)) ref.searchParams.set(name, render(pattern, vars))
     url = ref.href
   }
