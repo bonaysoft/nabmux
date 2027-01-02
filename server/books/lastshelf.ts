@@ -1,10 +1,9 @@
 import type { Context } from '../native/types'
-import { mapLimit } from './pool'
 import type { BookAdapter, BookDelivery, BookHit, TorrentSelection } from './types'
 
 const base = 'https://catalog.thelastshelf.org/'
 const homepage = 'https://thelastshelf.org/'
-const jobAttempts = 20
+const jobAttempts = 24
 const jobInterval = 500
 
 type Row = {
@@ -52,6 +51,8 @@ type PlanTorrent = {
   btih?: string
   magnet?: string
   seeders?: number
+  bytes?: number
+  claves?: string[]
   libros?: PlanBook[]
 }
 
@@ -99,16 +100,16 @@ async function planTorrents(ctx: Context, md5s: string[]): Promise<PlanTorrent[]
     (await ctx.request('api/plan', { method: 'POST', body, headers: { 'Content-Type': 'application/json' } })).text,
   )
   const job = created?.trabajo
-  if (!job) return []
+  if (!job) throw new Error('Book source plan failed')
   for (let i = 0; i < jobAttempts; i++) {
     if (i) await new Promise((resolve) => setTimeout(resolve, jobInterval))
     const state = parse<{ estado?: string; resultado?: { torrents?: PlanTorrent[] } }>(
       (await ctx.request(`api/job/${encodeURIComponent(job)}`)).text,
     )
     if (state?.estado === 'listo') return state.resultado?.torrents ?? []
-    if (state?.estado === 'error') return []
+    if (state?.estado === 'error') throw new Error('Book source plan failed')
   }
-  return []
+  throw new Error('Book source plan timed out')
 }
 
 function rangeSelection(book: PlanBook, md5: string): TorrentSelection | null {
@@ -143,44 +144,39 @@ function torrentDelivery(
 }
 
 async function resolveMany(ctx: Context, hits: BookHit[]): Promise<BookDelivery[][]> {
-  const libros = await mapLimit(hits, 2, async (hit) => {
-    const value = await libroFor(ctx, hit.id).catch(() => null)
-    await new Promise((resolve) => setTimeout(resolve, 40))
-    return value
-  })
-  const containers = hits
-    .map((hit, i) => ({ hit, libro: libros[i] }))
-    .filter(({ libro }) => libro?.solo_contenedor && libro.en_torrent)
-    .map(({ hit }) => hit.md5 ?? hit.id)
-  const planned = new Map<string, { torrent: PlanTorrent; book: PlanBook }>()
-  for (const torrent of await planTorrents(ctx, [...new Set(containers)])) {
+  const md5s = [...new Set(hits.map((hit) => (hit.md5 ?? hit.id).toLowerCase()))]
+  const ranges = new Map<string, { torrent: PlanTorrent; book: PlanBook }>()
+  const loose = new Map<string, PlanTorrent>()
+  for (const torrent of await planTorrents(ctx, md5s)) {
     for (const book of torrent.libros ?? []) {
       const md5 = String(book.md5 ?? '')
         .trim()
         .toLowerCase()
-      if (md5) planned.set(md5, { torrent, book })
+      if (md5) ranges.set(md5, { torrent, book })
+    }
+    for (const clave of torrent.claves ?? []) {
+      const md5 = String(clave).trim().toLowerCase()
+      if (md5) loose.set(md5, torrent)
     }
   }
-  return hits.map((hit, i) => {
-    const libro = libros[i]
-    if (!libro?.en_torrent) return []
-    const md5 = hit.md5 ?? hit.id
-    if (libro.solo_contenedor) {
-      const entry = planned.get(md5)
-      const selection = entry ? rangeSelection(entry.book, md5) : null
-      if (!entry || !selection) return []
+  return hits.map((hit) => {
+    const md5 = (hit.md5 ?? hit.id).toLowerCase()
+    const ranged = ranges.get(md5)
+    if (ranged) {
+      const selection = rangeSelection(ranged.book, md5)
+      if (!selection) return []
       const delivery = torrentDelivery(
-        entry.torrent.btih,
-        entry.torrent.magnet,
-        entry.torrent.seeders,
+        ranged.torrent.btih,
+        ranged.torrent.magnet,
+        ranged.torrent.seeders,
         selection.type === 'range' ? selection.length : undefined,
         selection,
       )
       return delivery ? [delivery] : []
     }
-    const torrent = (libro.torrents ?? []).find((item) => !item.obsoleto) ?? libro.torrents?.[0]
+    const torrent = loose.get(md5)
     if (!torrent) return []
-    const delivery = torrentDelivery(torrent.btih, torrent.magnet, torrent.seeders, libro.tamano ?? hit.size, {
+    const delivery = torrentDelivery(torrent.btih, torrent.magnet, torrent.seeders, torrent.bytes ?? hit.size, {
       type: 'file',
       md5,
     })
