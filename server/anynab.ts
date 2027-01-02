@@ -407,7 +407,7 @@ anynab.get('/releases/:releaseId', async (c) => {
     const deliveries = await withExit(
       c,
       row.exit_name,
-      () => resolveBookDeliveries(row.platform, adapter, ctx, [listed], true),
+      () => resolveBookDeliveries(row.platform, adapter, ctx, [listed]),
       row.revision,
     )
     const delivery = (deliveries[0] ?? []).find((item) => item.protocol === requested)

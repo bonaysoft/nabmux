@@ -3,8 +3,9 @@ import type { BookAdapter, BookDelivery, BookHit, TorrentSelection } from './typ
 
 const base = 'https://catalog.thelastshelf.org/'
 const homepage = 'https://thelastshelf.org/'
-const jobAttempts = 24
-const jobInterval = 500
+const jobAttempts = 8
+const jobInterval = 2000
+const firstPoll = 500
 
 type Row = {
   md5?: string
@@ -102,7 +103,7 @@ async function planTorrents(ctx: Context, md5s: string[]): Promise<PlanTorrent[]
   const job = created?.trabajo
   if (!job) throw new Error('Book source plan failed')
   for (let i = 0; i < jobAttempts; i++) {
-    if (i) await new Promise((resolve) => setTimeout(resolve, jobInterval))
+    await new Promise((resolve) => setTimeout(resolve, i ? jobInterval : firstPoll))
     const state = parse<{ estado?: string; resultado?: { torrents?: PlanTorrent[] } }>(
       (await ctx.request(`api/job/${encodeURIComponent(job)}`)).text,
     )

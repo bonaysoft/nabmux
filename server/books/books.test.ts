@@ -319,4 +319,4 @@ test('[spec: books/lastshelf-failure] a plan failure surfaces and is not cached 
   expect(releases).toHaveLength(1)
   expect(releases[0].selection).toMatchObject({ type: 'range', offset: 311744969728, length: 36049808 })
   expect(upstream).toHaveBeenCalled()
-})
+}, 15000)
