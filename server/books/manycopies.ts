@@ -130,12 +130,15 @@ export const manycopies: BookAdapter = {
   async search(ctx) {
     const page = await ctx.request(`find?group=books&q=${encodeURIComponent(ctx.q)}&offset=0`)
     const data = parse<{ rows?: Row[] }>(page.text)
-    return (data?.rows ?? []).map(toHit).filter((hit) => hit.id && hit.title)
+    return (data?.rows ?? [])
+      .filter((row) => row.kind === 'book')
+      .map(toHit)
+      .filter((hit) => hit.id && hit.title)
   },
   async lookup(ctx, id) {
     const page = await ctx.request(`find?group=books&q=${encodeURIComponent(id)}&offset=0`)
     const data = parse<{ rows?: Row[] }>(page.text)
-    const row = (data?.rows ?? []).find((item) => item.key === id)
+    const row = (data?.rows ?? []).find((item) => item.kind === 'book' && item.key === id)
     return row ? toHit(row) : null
   },
   resolveMany,
