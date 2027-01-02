@@ -146,6 +146,8 @@ curl -fsS -G -H "Authorization: Bearer $NABMUX_KEY" "$NABMUX_URL/anynab/releases
 
 Enable each public music source once. NabMux searches these catalogs anonymously. Only tracks with an available full file can be downloaded. Jamendo and SoundCloud require developer credentials. NetEase Cloud Music, QQ Music, Kuwo and Free Music Archive use CookieCloud.
 
+**Community sources.** A daily workflow compiles the source scripts published in [pdone/lx-music-source](https://github.com/pdone/lx-music-source) into declarative rules. Each script is replayed against two full recordings in a sandbox, and only rules whose steps produce a complete audio file at the requested quality are kept. The console lists the resulting sources as community sources; they need no credentials and are opt-in. Run `node scripts/sync/lx.mjs` to refresh the snapshot in a fork. A change opens a draft pull request for review. Community sources rely on third-party services outside NabMux's control; see [ADR 0013](docs/adr/0013-lx-music-sources.md).
+
 ### Browser sync
 
 For trackers and music platforms that use browser sessions, open **Settings → Browser sync**. Create a sync key, choose an exit, and copy the server address, UUID, and password into [CookieCloud](https://github.com/easychen/CookieCloud). Sign in on the provider's own website. Keep the browser signed in and syncing. NabMux checks each session on the selected exit and cannot renew expired sessions on its own.

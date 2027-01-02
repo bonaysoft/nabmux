@@ -1,0 +1,56 @@
+name: LX source sync
+on:
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lx-source-sync
+  cancel-in-progress: false
+jobs:
+  propose:
+    if: github.repository == 'bonaysoft/nabmux' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      revision: ${{ steps.update.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/sync/lx.mjs > "$RUNNER_TEMP/lx-sync.json"
+          summary=$(tail -n 1 "$RUNNER_TEMP/lx-sync.json")
+          echo "summary=$summary" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/openapi.mjs
+          if git diff --quiet -- shared/lx-sources.json docs/index-protocol.json; then exit 0; fi
+          pending=$(gh pr list --state open --base main --limit 200 --json headRefName,url --jq '.[] | select(.headRefName | startswith("automation/lx-")) | .url')
+          if [ -n "$pending" ]; then
+            echo "Review the pending update first: $pending" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="automation/lx-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          title="chore(music): sync LX Music sources"
+          git switch -c "$branch"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$title" -- shared/lx-sources.json docs/index-protocol.json
+          git push origin "$branch"
+          gh pr create --draft --base main --head "$branch" --title "$title" \
+            --body "Review the compiled rules from https://github.com/pdone/lx-music-source before merging. Only sources that produced a verified full recording were kept. Each rule was replayed against two probe tracks. Summary: $summary"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  checks:
+    needs: propose
+    if: needs.propose.outputs.revision != ''
+    uses: ./.github/workflows/check.yml
+    with:
+      revision: ${{ needs.propose.outputs.revision }}

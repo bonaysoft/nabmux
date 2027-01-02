@@ -42,16 +42,19 @@ const fixtures: Record<string, [string, unknown, string?]> = {
 }
 
 test('[spec: music-1/catalogues] all platforms keep their instance, credential requirements and exit', async () => {
-  expect(directory('en')).toHaveLength(13)
-  expect(
-    directory('en')
-      .map((d) => d.id)
-      .sort(),
-  ).toEqual(Object.keys(fixtures).sort())
+  const entries = directory('en')
+  const base = entries.filter((entry) => !entry.id.startsWith('lx:'))
+  expect(base).toHaveLength(13)
+  expect(base.map((d) => d.id).sort()).toEqual(Object.keys(fixtures).sort())
+  for (const entry of entries.filter((item) => item.id.startsWith('lx:'))) {
+    expect(entry.community).toBe(true)
+    expect(entry.importable).toBe(false)
+    expect(entry.qualities?.length ?? 0).toBeGreaterThan(0)
+  }
   const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected direct request'))
   try {
     await Promise.all(
-      directory('en').map(async ({ id }) => {
+      base.map(async ({ id }) => {
         const [host, payload, expected = '42'] = fixtures[id]
         const definition = music(id)
         const tunnel = vi.fn(async (url: string) => {

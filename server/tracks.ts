@@ -25,9 +25,10 @@ export const track = z.object({
   durationMs: z.number().positive().nullable().optional(),
 })
 type Track = z.infer<typeof track>
+type TrackInput = Track & { title?: string; artists?: string[]; album?: string }
 type Ticket = {
   id: string
-  input: Track & { verified?: ResolvedMusicResource }
+  input: TrackInput & { verified?: ResolvedMusicResource }
   generation: string
   revision: string
   exp: number
@@ -224,7 +225,15 @@ export function trackLink(
     generation,
     title: t.title,
     tags: t.verified ? undefined : tags,
-    input: { trackId: t.id, quality, durationMs: t.durationMs, verified: t.verified },
+    input: {
+      trackId: t.id,
+      quality,
+      durationMs: t.durationMs,
+      title: t.title,
+      artists: t.artists,
+      album: t.album ?? undefined,
+      verified: t.verified,
+    },
   })
 }
 export async function find(c: C) {

@@ -426,7 +426,9 @@ test('[spec: music/selection] fresh grant selects lossless and keeps platform UR
   const response = await call('/admin/tracks', input, '', cookie)
   expect(response.status).toBe(200)
   const data = (await response.json()) as { url: string }
-  expect(provider.resolve).toHaveBeenCalledWith({ trackId: '42', quality: 'lossless' })
+  expect(provider.resolve).toHaveBeenCalledWith(
+    expect.objectContaining({ trackId: '42', quality: 'lossless', title: expect.any(String), artists: expect.any(Array) }),
+  )
   expect(data.url).toMatch(/^https:\/\/example\.org\/dl\//)
   expect(data.url).not.toContain('recording')
   const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'Access denied' }))
@@ -593,9 +595,15 @@ function change(cookie: string, id: string, enabled?: boolean) {
 test('[spec: indexers/add] tests and cancellation create nothing, only a successful proof saves', async () => {
   const { cookie, key } = await fresh()
   const list = async () => (await call('/admin/sources', undefined, '', cookie)).json()
-  const initial = (await list()) as { sources: unknown[]; directory: { type: string; id: string }[] }
+  const initial = (await list()) as {
+    sources: unknown[]
+    directory: { type: string; id: string; community?: boolean; importable?: boolean }[]
+  }
   expect(initial.sources).toEqual([])
-  expect(initial.directory.filter((v) => v.type === 'music')).toMatchObject(
+  for (const entry of initial.directory.filter((v) => v.id.startsWith('lx:'))) {
+    expect(entry).toMatchObject({ type: 'music', community: true, importable: false })
+  }
+  expect(initial.directory.filter((v) => v.type === 'music' && !v.id.startsWith('lx:'))).toMatchObject(
     [
       'netease',
       'qqmusic',
@@ -1691,7 +1699,7 @@ test('[spec: music-1/download-only] offer only sources that deliver recordings a
     sources: { id: string }[]
     directory: { id: string; type: string }[]
   }
-  expect(directory.filter((d) => d.type === 'music').map((d) => d.id)).toEqual([
+  expect(directory.filter((d) => d.type === 'music' && !d.id.startsWith('lx:')).map((d) => d.id)).toEqual([
     'netease',
     'qqmusic',
     'kuwo',

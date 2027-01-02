@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { C } from './auth'
 import { Problem } from './i18n'
 import { catalogueHosts } from './providers/catalogues/hosts'
+import { lxHosts } from './providers/lx/hosts'
 
 const exitAlias = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/)
 
@@ -29,8 +30,9 @@ const allowed = [
   '91q.com',
   'dmhmusic.com',
   'kugou.com',
+  ...lxHosts,
 ]
-const plainHttpCatalogues = ['search.5sing.kugou.com']
+const plainHttpCatalogues = ['search.5sing.kugou.com', 'mobilecdn.kugou.com', ...lxHosts]
 
 export class TunnelError extends Problem {
   constructor(status: 502 | 503 = 502) {
