@@ -16,7 +16,10 @@ type Row = {
   idiomas?: string
   extension?: string
   tamano?: number
+  tipo?: string
 }
+
+const bookTypes = new Set(['book_fiction', 'book_nonfiction', 'book_unknown', 'book_comic'])
 
 type LibroTorrent = {
   ruta?: string
@@ -82,6 +85,22 @@ function toHit(row: Row): BookHit | null {
     size: row.tamano,
     md5,
   }
+}
+
+async function identify(ctx: Context, md5s: string[]): Promise<Map<string, string>> {
+  const types = new Map<string, string>()
+  if (!md5s.length) return types
+  const page = await ctx.request('api/identify', {
+    method: 'POST',
+    body: JSON.stringify({ claves: md5s }),
+    headers: { 'Content-Type': 'application/json' },
+  })
+  const found = parse<Record<string, { tipo?: string }>>(page.text)
+  for (const [md5, record] of Object.entries(found ?? {})) {
+    const key = md5.trim().toLowerCase()
+    if (record?.tipo) types.set(key, record.tipo)
+  }
+  return types
 }
 
 async function libroFor(ctx: Context, md5: string): Promise<Libro | null> {
@@ -196,11 +215,18 @@ export const lastshelf: BookAdapter = {
   async search(ctx) {
     const page = await ctx.request(`api/buscar?q=${encodeURIComponent(ctx.q)}&pagina=1`)
     const data = parse<{ resultados?: Row[] }>(page.text)
-    return (data?.resultados ?? []).map(toHit).filter((hit): hit is BookHit => !!hit)
+    const hits = (data?.resultados ?? []).map(toHit).filter((hit): hit is BookHit => !!hit)
+    if (!hits.length) return []
+    const types = await identify(
+      ctx,
+      hits.map((hit) => hit.id),
+    )
+    return hits.filter((hit) => bookTypes.has(types.get(hit.id) ?? ''))
   },
   async lookup(ctx, id) {
     const libro = await libroFor(ctx, id).catch(() => null)
-    return libro ? toHit(libro) : null
+    if (!libro || !bookTypes.has(String(libro.tipo ?? ''))) return null
+    return toHit(libro)
   },
   resolveMany,
   async resolve(ctx, hit) {

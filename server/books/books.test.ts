@@ -109,6 +109,11 @@ test('[spec: books/lastshelf-file] a loose file is selected by its checksum', as
         ],
       })
     }
+    if (url.pathname === '/api/identify' && (init?.method ?? 'GET') === 'POST')
+      return json({
+        [loose]: { md5: loose, tipo: 'book_fiction' },
+        [missing]: { md5: missing, tipo: 'book_unknown' },
+      })
     if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}')) as { reglas?: { siempre?: { md5?: string[] }[] } }
       expect(body.reglas?.siempre?.[0]?.md5).toEqual([loose, missing])
@@ -176,6 +181,11 @@ test('[spec: books/lastshelf-range] an archive member carries its byte range', a
             tamano: 100,
           },
         ],
+      })
+    if (url.pathname === '/api/identify' && method === 'POST')
+      return json({
+        [inside]: { md5: inside, tipo: 'book_unknown' },
+        [unlocated]: { md5: unlocated, tipo: 'book_unknown' },
       })
     if (url.pathname === '/api/plan' && method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}')) as { reglas?: { siempre?: { md5?: string[] }[] } }
@@ -295,6 +305,8 @@ test('[spec: books/lastshelf-failure] a plan failure surfaces and is not cached 
       return json({
         resultados: [{ md5: inside, titulo: 'Nuclear reactions', idiomas: 'en', extension: 'pdf', tamano: 36049808 }],
       })
+    if (url.pathname === '/api/identify' && (init?.method ?? 'GET') === 'POST')
+      return json({ [inside]: { md5: inside, tipo: 'book_unknown' } })
     if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST')
       return planStatus === 200 ? json({ trabajo: 'job1' }) : json({ error: 'too many requests' }, planStatus)
     if (url.pathname === '/api/job/job1')
@@ -320,3 +332,36 @@ test('[spec: books/lastshelf-failure] a plan failure surfaces and is not cached 
   expect(releases[0].selection).toMatchObject({ type: 'range', offset: 311744969728, length: 36049808 })
   expect(upstream).toHaveBeenCalled()
 }, 15000)
+
+test('[spec: books/book-types] only books are offered from a source that also holds papers', async () => {
+  const book = '5ae9536a048e0b7feab1813f14772dbc'
+  const paper = '491c97018505724a3187ffdd08800ce7'
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname === '/api/buscar')
+      return json({
+        resultados: [
+          { md5: book, titulo: 'Three Body Problem', autor: 'Writer', extension: 'lit', tamano: 157261 },
+          { md5: paper, titulo: 'Three body problem in journals', autor: 'Researcher', extension: 'pdf', tamano: 1000 },
+        ],
+      })
+    if (url.pathname === '/api/identify' && (init?.method ?? 'GET') === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { claves?: string[] }
+      expect(body.claves).toEqual([book, paper])
+      return json({
+        [book]: { md5: book, tipo: 'book_fiction' },
+        [paper]: { md5: paper, tipo: 'journal_article' },
+      })
+    }
+    if (url.pathname === `/api/libro/${paper}`)
+      return json({ md5: paper, titulo: 'Three body problem in journals', tipo: 'journal_article', en_torrent: true })
+    if (url.pathname === `/api/libro/${book}`)
+      return json({ md5: book, titulo: 'Three Body Problem', tipo: 'book_fiction', en_torrent: true })
+    return new Response('missing', { status: 404 })
+  })
+  const ctx = bookContext(lastshelf, 'three body')
+  const hits = await lastshelf.search(ctx)
+  expect(hits.map((hit) => hit.id)).toEqual([book])
+  expect(await lastshelf.lookup!(ctx, paper)).toBeNull()
+  expect((await lastshelf.lookup!(ctx, book))?.id).toBe(book)
+})

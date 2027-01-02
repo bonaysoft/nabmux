@@ -40,3 +40,10 @@ Feature: Search ebooks from book indexers
     When the indexer resolves that book
     Then the failure is reported for the source
     And a later search that the source answers returns the book
+
+  @books/book-types
+  Scenario: Only books are offered from a source that also holds papers
+    Given The Last Shelf returns books and journal articles for the same search
+    When the indexer searches for the title
+    Then only the records its catalog types as books become releases
+    And a journal article is not returned

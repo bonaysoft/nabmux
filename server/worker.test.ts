@@ -3433,11 +3433,14 @@ test('[spec: anynab/books] an archive member carries the byte range its source r
         return Response.json({
           md5: insideMd5,
           titulo: 'Three body problem in nuclear and particle physics',
+          tipo: 'book_unknown',
           solo_contenedor: true,
           en_torrent: true,
           tamano: 36049808,
           torrents: [{ btih: insideHash, magnet: insideMagnet, seeders: 11, tamano: 1703051479040, contenedor: true }],
         })
+      if (url.pathname === '/api/identify' && (init?.method ?? 'GET') === 'POST')
+        return Response.json({ [insideMd5]: { md5: insideMd5, tipo: 'book_unknown' } })
       if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST') return Response.json({ trabajo: 'job1' })
       if (url.pathname === '/api/job/job1')
         return Response.json({
