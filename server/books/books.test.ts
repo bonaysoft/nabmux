@@ -109,24 +109,27 @@ test('[spec: books/lastshelf-file] a loose file is selected by its checksum', as
         ],
       })
     }
-    if (url.pathname === `/api/libro/${loose}`)
+    if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { reglas?: { siempre?: { md5?: string[] }[] } }
+      expect(body.reglas?.siempre?.[0]?.md5).toEqual([loose, missing])
+      return json({ trabajo: 'job1' })
+    }
+    if (url.pathname === '/api/job/job1')
       return json({
-        md5: loose,
-        titulo: 'Three Body Problem',
-        solo_contenedor: false,
-        en_torrent: true,
-        tamano: 157261,
-        torrents: [
-          {
-            btih: looseHash,
-            magnet: `magnet:?xt=urn:btih:${looseHash}&dn=f_92000`,
-            seeders: 4,
-            tamano: 573159888,
-            contenedor: false,
-          },
-        ],
+        estado: 'listo',
+        resultado: {
+          torrents: [
+            {
+              btih: looseHash,
+              magnet: `magnet:?xt=urn:btih:${looseHash}&dn=f_92000`,
+              seeders: 4,
+              bytes: 157261,
+              claves: [loose],
+              libros: [],
+            },
+          ],
+        },
       })
-    if (url.pathname === `/api/libro/${missing}`) return json({ md5: missing, en_torrent: false })
     return new Response('missing', { status: 404 })
   })
   const ctx = bookContext(lastshelf, 'three body')
@@ -174,32 +177,6 @@ test('[spec: books/lastshelf-range] an archive member carries its byte range', a
           },
         ],
       })
-    if (url.pathname === `/api/libro/${inside}`)
-      return json({
-        md5: inside,
-        titulo: 'Nuclear reactions',
-        solo_contenedor: true,
-        en_torrent: true,
-        tamano: 36049808,
-        torrents: [
-          {
-            btih: insideHash,
-            magnet: `magnet:?xt=urn:btih:${insideHash}`,
-            seeders: 11,
-            tamano: 1703051479040,
-            contenedor: true,
-          },
-        ],
-      })
-    if (url.pathname === `/api/libro/${unlocated}`)
-      return json({
-        md5: unlocated,
-        titulo: 'Unlocated article',
-        solo_contenedor: true,
-        en_torrent: true,
-        tamano: 100,
-        torrents: [{ btih: insideHash, magnet: `magnet:?xt=urn:btih:${insideHash}`, seeders: 1, contenedor: true }],
-      })
     if (url.pathname === '/api/plan' && method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}')) as { reglas?: { siempre?: { md5?: string[] }[] } }
       expect(body.reglas?.siempre?.[0]?.md5).toEqual([inside, unlocated])
@@ -214,6 +191,7 @@ test('[spec: books/lastshelf-range] an archive member carries its byte range', a
               btih: insideHash,
               magnet: `magnet:?xt=urn:btih:${insideHash}`,
               seeders: 11,
+              claves: [inside],
               libros: [
                 {
                   md5: inside,
@@ -316,15 +294,6 @@ test('[spec: books/lastshelf-failure] a plan failure surfaces and is not cached 
     if (url.pathname === '/api/buscar')
       return json({
         resultados: [{ md5: inside, titulo: 'Nuclear reactions', idiomas: 'en', extension: 'pdf', tamano: 36049808 }],
-      })
-    if (url.pathname === `/api/libro/${inside}`)
-      return json({
-        md5: inside,
-        titulo: 'Nuclear reactions',
-        solo_contenedor: true,
-        en_torrent: true,
-        tamano: 36049808,
-        torrents: [{ btih: insideHash, magnet: `magnet:?xt=urn:btih:${insideHash}`, seeders: 11, contenedor: true }],
       })
     if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST')
       return planStatus === 200 ? json({ trabajo: 'job1' }) : json({ error: 'too many requests' }, planStatus)
