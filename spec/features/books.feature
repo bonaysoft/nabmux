@@ -35,11 +35,12 @@ Feature: Search ebooks from book indexers
     Then the item names the selection type and the fields that identify its part
 
   @books/lastshelf-failure
-  Scenario: A source failure is reported instead of dropping books
-    Given The Last Shelf cannot answer where a book sits
-    When the indexer resolves that book
-    Then the failure is reported for the source
-    And a later search that the source answers returns the book
+  Scenario: A plan the source refuses does not hide its other books
+    Given The Last Shelf refuses the plan request for an archive member
+    When the indexer resolves a search that also has a loose file
+    Then the loose file is still offered
+    And a search whose only book is refused fails with the source named
+    And a later search that the source answers returns the archive member
 
   @books/book-types
   Scenario: Only books are offered from a source that also holds papers

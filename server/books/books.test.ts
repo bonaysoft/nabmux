@@ -114,27 +114,26 @@ test('[spec: books/lastshelf-file] a loose file is selected by its checksum', as
         [loose]: { md5: loose, tipo: 'book_fiction' },
         [missing]: { md5: missing, tipo: 'book_unknown' },
       })
-    if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST') {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { reglas?: { siempre?: { md5?: string[] }[] } }
-      expect(body.reglas?.siempre?.[0]?.md5).toEqual([loose, missing])
-      return json({ trabajo: 'job1' })
-    }
-    if (url.pathname === '/api/job/job1')
+    if (url.pathname === `/api/libro/${loose}`)
       return json({
-        estado: 'listo',
-        resultado: {
-          torrents: [
-            {
-              btih: looseHash,
-              magnet: `magnet:?xt=urn:btih:${looseHash}&dn=f_92000`,
-              seeders: 4,
-              bytes: 157261,
-              claves: [loose],
-              libros: [],
-            },
-          ],
-        },
+        md5: loose,
+        titulo: 'Three Body Problem',
+        tipo: 'book_fiction',
+        solo_contenedor: false,
+        en_torrent: true,
+        tamano: 157261,
+        torrents: [
+          {
+            btih: looseHash,
+            magnet: `magnet:?xt=urn:btih:${looseHash}&dn=f_92000`,
+            seeders: 4,
+            tamano: 573159888,
+            contenedor: false,
+          },
+        ],
       })
+    if (url.pathname === `/api/libro/${missing}`)
+      return json({ md5: missing, titulo: 'No torrent', tipo: 'book_unknown', en_torrent: false })
     return new Response('missing', { status: 404 })
   })
   const ctx = bookContext(lastshelf, 'three body')
@@ -158,6 +157,7 @@ test('[spec: books/lastshelf-range] an archive member carries its byte range', a
   const inside = '853d1bc260f50b98e862a87f151119c1'
   const unlocated = '491c97018505724a3187ffdd08800ce7'
   const insideHash = '5985650c146e0ed3e2ebd722fbeadf0c51f59568'
+  let plans = 0
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input))
     const method = init?.method ?? 'GET'
@@ -187,7 +187,36 @@ test('[spec: books/lastshelf-range] an archive member carries its byte range', a
         [inside]: { md5: inside, tipo: 'book_unknown' },
         [unlocated]: { md5: unlocated, tipo: 'book_unknown' },
       })
+    if (url.pathname === `/api/libro/${inside}`)
+      return json({
+        md5: inside,
+        titulo: 'Nuclear reactions',
+        tipo: 'book_unknown',
+        solo_contenedor: true,
+        en_torrent: true,
+        tamano: 36049808,
+        torrents: [
+          {
+            btih: insideHash,
+            magnet: `magnet:?xt=urn:btih:${insideHash}`,
+            seeders: 11,
+            tamano: 1703051479040,
+            contenedor: true,
+          },
+        ],
+      })
+    if (url.pathname === `/api/libro/${unlocated}`)
+      return json({
+        md5: unlocated,
+        titulo: 'Unlocated article',
+        tipo: 'book_unknown',
+        solo_contenedor: true,
+        en_torrent: true,
+        tamano: 100,
+        torrents: [{ btih: insideHash, magnet: `magnet:?xt=urn:btih:${insideHash}`, seeders: 1, contenedor: true }],
+      })
     if (url.pathname === '/api/plan' && method === 'POST') {
+      plans++
       const body = JSON.parse(String(init?.body ?? '{}')) as { reglas?: { siempre?: { md5?: string[] }[] } }
       expect(body.reglas?.siempre?.[0]?.md5).toEqual([inside, unlocated])
       return json({ trabajo: 'job1' })
@@ -201,7 +230,6 @@ test('[spec: books/lastshelf-range] an archive member carries its byte range', a
               btih: insideHash,
               magnet: `magnet:?xt=urn:btih:${insideHash}`,
               seeders: 11,
-              claves: [inside],
               libros: [
                 {
                   md5: inside,
@@ -242,6 +270,9 @@ test('[spec: books/lastshelf-range] an archive member carries its byte range', a
     },
   ])
   expect(unlocatedList).toEqual([])
+  const again = await lastshelf.resolveMany!(ctx, hits)
+  expect(again[0]).toEqual(insideList)
+  expect(plans).toBe(1)
 })
 
 test('[spec: books/search] a book platform is searched as a tracker and returns its releases', async () => {
@@ -295,19 +326,49 @@ test('[spec: books/selection] torznab attributes name every part of a selection'
   ])
 })
 
-test('[spec: books/lastshelf-failure] a plan failure surfaces and is not cached as an empty result', async () => {
+test('[spec: books/lastshelf-failure] a plan the source refuses does not hide its other books', async () => {
+  const loose = '5ae9536a048e0b7feab1813f14772dbc'
   const inside = '853d1bc260f50b98e862a87f151119c1'
+  const looseHash = '841ed00023a7b4856fa26ad275041d2baafc34ba'
   const insideHash = '5985650c146e0ed3e2ebd722fbeadf0c51f59568'
   let planStatus = 429
   const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input))
-    if (url.pathname === '/api/buscar')
+    const method = init?.method ?? 'GET'
+    if (url.pathname === '/api/buscar') {
+      const q = url.searchParams.get('q') ?? ''
+      const rows = [
+        { md5: loose, titulo: 'Loose book', idiomas: 'en', extension: 'lit', tamano: 157261 },
+        { md5: inside, titulo: 'Archive book', idiomas: 'en', extension: 'pdf', tamano: 36049808 },
+      ]
+      return json({ resultados: q.includes('only') ? rows.slice(1) : rows })
+    }
+    if (url.pathname === '/api/identify' && method === 'POST')
       return json({
-        resultados: [{ md5: inside, titulo: 'Nuclear reactions', idiomas: 'en', extension: 'pdf', tamano: 36049808 }],
+        [loose]: { md5: loose, tipo: 'book_fiction' },
+        [inside]: { md5: inside, tipo: 'book_unknown' },
       })
-    if (url.pathname === '/api/identify' && (init?.method ?? 'GET') === 'POST')
-      return json({ [inside]: { md5: inside, tipo: 'book_unknown' } })
-    if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST')
+    if (url.pathname === `/api/libro/${loose}`)
+      return json({
+        md5: loose,
+        titulo: 'Loose book',
+        tipo: 'book_fiction',
+        solo_contenedor: false,
+        en_torrent: true,
+        tamano: 157261,
+        torrents: [{ btih: looseHash, magnet: `magnet:?xt=urn:btih:${looseHash}`.replace('btih', 'btih'), seeders: 4 }],
+      })
+    if (url.pathname === `/api/libro/${inside}`)
+      return json({
+        md5: inside,
+        titulo: 'Archive book',
+        tipo: 'book_unknown',
+        solo_contenedor: true,
+        en_torrent: true,
+        tamano: 36049808,
+        torrents: [{ btih: insideHash, magnet: `magnet:?xt=urn:btih:${insideHash}`, seeders: 11, contenedor: true }],
+      })
+    if (url.pathname === '/api/plan' && method === 'POST')
       return planStatus === 200 ? json({ trabajo: 'job1' }) : json({ error: 'too many requests' }, planStatus)
     if (url.pathname === '/api/job/job1')
       return json({
@@ -325,9 +386,11 @@ test('[spec: books/lastshelf-failure] a plan failure surfaces and is not cached 
       })
     return new Response('missing', { status: 404 })
   })
-  await expect(searchSite('bt:Book:1:lastshelf', 'three body')).rejects.toThrow('Book source answered 429')
+  const partial = await searchSite('bt:Book:1:lastshelf', 'three body')
+  expect(partial.map((release) => release.selection?.type)).toEqual(['file'])
+  await expect(searchSite('bt:Book:1:lastshelf', 'only archive')).rejects.toThrow('Book source answered 429')
   planStatus = 200
-  const releases = await searchSite('bt:Book:1:lastshelf', 'three body')
+  const releases = await searchSite('bt:Book:1:lastshelf', 'only archive')
   expect(releases).toHaveLength(1)
   expect(releases[0].selection).toMatchObject({ type: 'range', offset: 311744969728, length: 36049808 })
   expect(upstream).toHaveBeenCalled()
