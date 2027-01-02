@@ -1,5 +1,5 @@
 import type { Context } from '../native/types'
-import { cachedDocument } from './cache'
+import { cachedJson } from './cache'
 import { mapLimit } from './pool'
 import type { BookAdapter, BookDelivery, BookHit } from './types'
 
@@ -56,7 +56,7 @@ function magnetFor(hash: string, fileIndex: number) {
 }
 
 async function shard(ctx: Context, name: string): Promise<Shard | null> {
-  return cachedDocument(`manycopies:${name}`, async () => {
+  return cachedJson(`manycopies:${name}`, 1_800, async () => {
     try {
       const page = await ctx.request(shardPath + name + '.json')
       return parse<Shard>(page.text)

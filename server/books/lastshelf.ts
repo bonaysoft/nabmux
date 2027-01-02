@@ -1,4 +1,6 @@
 import type { Context } from '../native/types'
+import { cachedJson, cacheGet, cacheSet } from './cache'
+import { mapLimit } from './pool'
 import type { BookAdapter, BookDelivery, BookHit, TorrentSelection } from './types'
 
 const base = 'https://catalog.thelastshelf.org/'
@@ -6,6 +8,10 @@ const homepage = 'https://thelastshelf.org/'
 const jobAttempts = 8
 const jobInterval = 2000
 const firstPoll = 500
+const searchTtl = 600
+const libroTtl = 600
+const offsetTtl = 7 * 24 * 3600
+const missingOffsetTtl = 3600
 
 type Row = {
   md5?: string
@@ -60,6 +66,8 @@ type PlanTorrent = {
   libros?: PlanBook[]
 }
 
+type Offset = { torrent: PlanTorrent; book: PlanBook }
+
 function parse<T>(text: string): T | null {
   try {
     return JSON.parse(text) as T
@@ -90,12 +98,15 @@ function toHit(row: Row): BookHit | null {
 async function identify(ctx: Context, md5s: string[]): Promise<Map<string, string>> {
   const types = new Map<string, string>()
   if (!md5s.length) return types
-  const page = await ctx.request('api/identify', {
-    method: 'POST',
-    body: JSON.stringify({ claves: md5s }),
-    headers: { 'Content-Type': 'application/json' },
+  const text = await cachedJson(`lastshelf:identify:${[...md5s].sort().join(',')}`, searchTtl, async () => {
+    const page = await ctx.request('api/identify', {
+      method: 'POST',
+      body: JSON.stringify({ claves: md5s }),
+      headers: { 'Content-Type': 'application/json' },
+    })
+    return page.text
   })
-  const found = parse<Record<string, { tipo?: string }>>(page.text)
+  const found = parse<Record<string, { tipo?: string }>>(text)
   for (const [md5, record] of Object.entries(found ?? {})) {
     const key = md5.trim().toLowerCase()
     if (record?.tipo) types.set(key, record.tipo)
@@ -104,8 +115,15 @@ async function identify(ctx: Context, md5s: string[]): Promise<Map<string, strin
 }
 
 async function libroFor(ctx: Context, md5: string): Promise<Libro | null> {
-  const page = await ctx.request(`api/libro/${encodeURIComponent(md5)}`)
-  const data = parse<Libro>(page.text)
+  const text = await cachedJson(`lastshelf:libro:${md5}`, libroTtl, async () => {
+    try {
+      return (await ctx.request(`api/libro/${encodeURIComponent(md5)}`)).text
+    } catch (error) {
+      if (String(error).includes('404')) return ''
+      throw error
+    }
+  })
+  const data = text ? parse<Libro>(text) : null
   return data?.md5 ? data : null
 }
 
@@ -163,45 +181,76 @@ function torrentDelivery(
   return { protocol: 'torrent', infoHash: hash, magnetUri: magnet, seeders, size, selection }
 }
 
-async function resolveMany(ctx: Context, hits: BookHit[]): Promise<BookDelivery[][]> {
-  const md5s = [...new Set(hits.map((hit) => (hit.md5 ?? hit.id).toLowerCase()))]
-  const ranges = new Map<string, { torrent: PlanTorrent; book: PlanBook }>()
-  const loose = new Map<string, PlanTorrent>()
-  for (const torrent of await planTorrents(ctx, md5s)) {
-    for (const book of torrent.libros ?? []) {
-      const md5 = String(book.md5 ?? '')
-        .trim()
-        .toLowerCase()
-      if (md5) ranges.set(md5, { torrent, book })
-    }
-    for (const clave of torrent.claves ?? []) {
-      const md5 = String(clave).trim().toLowerCase()
-      if (md5) loose.set(md5, torrent)
-    }
+async function offsetsFor(
+  ctx: Context,
+  md5s: string[],
+): Promise<{ offsets: Map<string, Offset | null>; failed: unknown }> {
+  const offsets = new Map<string, Offset | null>()
+  const missing: string[] = []
+  for (const md5 of md5s) {
+    const cached = await cacheGet<Offset | null>(`lastshelf:offset:${md5}`)
+    if (cached === undefined) missing.push(md5)
+    else offsets.set(md5, cached)
   }
-  return hits.map((hit) => {
+  if (!missing.length) return { offsets, failed: undefined }
+  try {
+    const found = new Map<string, Offset>()
+    for (const torrent of await planTorrents(ctx, missing)) {
+      for (const book of torrent.libros ?? []) {
+        const md5 = String(book.md5 ?? '')
+          .trim()
+          .toLowerCase()
+        if (md5) found.set(md5, { torrent, book })
+      }
+    }
+    for (const md5 of missing) {
+      const value = found.get(md5) ?? null
+      offsets.set(md5, value)
+      await cacheSet(`lastshelf:offset:${md5}`, value ? offsetTtl : missingOffsetTtl, value)
+    }
+    return { offsets, failed: undefined }
+  } catch (error) {
+    return { offsets, failed: error }
+  }
+}
+
+async function resolveMany(ctx: Context, hits: BookHit[]): Promise<BookDelivery[][]> {
+  const libros = await mapLimit(hits, 4, (hit) => libroFor(ctx, hit.id))
+  const containers = hits
+    .map((hit, i) => ({ hit, libro: libros[i] }))
+    .filter(({ libro }) => libro?.en_torrent && libro.solo_contenedor)
+    .map(({ hit }) => (hit.md5 ?? hit.id).toLowerCase())
+  const { offsets, failed } = containers.length
+    ? await offsetsFor(ctx, [...new Set(containers)])
+    : { offsets: new Map<string, Offset | null>(), failed: undefined }
+  const deliveries = hits.map((hit, i) => {
+    const libro = libros[i]
+    if (!libro?.en_torrent) return []
     const md5 = (hit.md5 ?? hit.id).toLowerCase()
-    const ranged = ranges.get(md5)
-    if (ranged) {
-      const selection = rangeSelection(ranged.book, md5)
-      if (!selection) return []
-      const delivery = torrentDelivery(
-        ranged.torrent.btih,
-        ranged.torrent.magnet,
-        ranged.torrent.seeders,
-        selection.type === 'range' ? selection.length : undefined,
-        selection,
-      )
+    if (!libro.solo_contenedor) {
+      const torrent = (libro.torrents ?? []).find((item) => !item.obsoleto) ?? libro.torrents?.[0]
+      if (!torrent) return []
+      const delivery = torrentDelivery(torrent.btih, torrent.magnet, torrent.seeders, libro.tamano ?? hit.size, {
+        type: 'file',
+        md5,
+      })
       return delivery ? [delivery] : []
     }
-    const torrent = loose.get(md5)
-    if (!torrent) return []
-    const delivery = torrentDelivery(torrent.btih, torrent.magnet, torrent.seeders, torrent.bytes ?? hit.size, {
-      type: 'file',
-      md5,
-    })
+    const entry = offsets.get(md5)
+    const selection = entry ? rangeSelection(entry.book, md5) : null
+    if (!entry || !selection) return []
+    const delivery = torrentDelivery(
+      entry.torrent.btih,
+      entry.torrent.magnet,
+      entry.torrent.seeders,
+      selection.type === 'range' ? selection.length : undefined,
+      selection,
+    )
     return delivery ? [delivery] : []
   })
+  if (failed && deliveries.every((list) => !list.length)) throw failed
+  if (failed) console.warn(JSON.stringify({ event: 'lastshelf_plan_failed', error: String(failed) }))
+  return deliveries
 }
 
 export const lastshelf: BookAdapter = {
@@ -213,8 +262,11 @@ export const lastshelf: BookAdapter = {
   protocols: ['torrent'],
   headers: { 'User-Agent': 'LastShelf/1.5.2' },
   async search(ctx) {
-    const page = await ctx.request(`api/buscar?q=${encodeURIComponent(ctx.q)}&pagina=1`)
-    const data = parse<{ resultados?: Row[] }>(page.text)
+    const text = await cachedJson(`lastshelf:search:${ctx.q.toLowerCase()}`, searchTtl, async () => {
+      const page = await ctx.request(`api/buscar?q=${encodeURIComponent(ctx.q)}&pagina=1`)
+      return page.text
+    })
+    const data = parse<{ resultados?: Row[] }>(text)
     const hits = (data?.resultados ?? []).map(toHit).filter((hit): hit is BookHit => !!hit)
     if (!hits.length) return []
     const types = await identify(
@@ -224,7 +276,7 @@ export const lastshelf: BookAdapter = {
     return hits.filter((hit) => bookTypes.has(types.get(hit.id) ?? ''))
   },
   async lookup(ctx, id) {
-    const libro = await libroFor(ctx, id).catch(() => null)
+    const libro = await libroFor(ctx, id)
     if (!libro || !bookTypes.has(String(libro.tipo ?? ''))) return null
     return toHit(libro)
   },

@@ -70,9 +70,9 @@ export async function resolveBookDeliveries(
   hits: BookHit[],
   fresh = false,
 ): Promise<BookDelivery[][]> {
-  const results: (BookDelivery[] | undefined)[] = hits.map((hit) =>
-    fresh ? undefined : cachedDeliveries(platform, hit.id),
-  )
+  const results: (BookDelivery[] | undefined)[] = fresh
+    ? hits.map(() => undefined)
+    : await Promise.all(hits.map((hit) => cachedDeliveries(platform, hit.id)))
   const missing: number[] = []
   results.forEach((value, index) => {
     if (!value) missing.push(index)
@@ -82,11 +82,12 @@ export async function resolveBookDeliveries(
     const lists = adapter.resolveMany
       ? await adapter.resolveMany(ctx, subset)
       : await mapLimit(subset, 4, (hit) => adapter.resolve(ctx, hit))
-    missing.forEach((index, k) => {
+    for (let k = 0; k < missing.length; k++) {
+      const index = missing[k]
       const value = lists[k] ?? []
-      storeDeliveries(platform, hits[index].id, value)
+      if (value.length) await storeDeliveries(platform, hits[index].id, value)
       results[index] = value
-    })
+    }
   }
   return results.map((value) => value ?? [])
 }
