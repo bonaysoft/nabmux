@@ -17,11 +17,11 @@ const http = (url, options) =>
 on(EVENT_NAMES.request, ({ action, source, info }) => {
   if (action !== 'musicUrl') return Promise.reject(new Error('unsupported action'))
   const id = info.musicInfo.songmid || info.musicInfo.id
-  const device = 'dev-' + Math.random().toString(36).slice(2, 12)
+  const device = 'dev-' + Array.from({ length: 10 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('')
   return http('https://api.test/token?device=' + device, { method: 'GET' })
     .then((response) => {
       const token = response.body.data.token
-      return http('https://api.test/url?source=' + source + '&id=' + id + '&quality=' + info.type, {
+      return http('https://api.test/url?source=' + source + '&id=' + id + '&quality=' + info.type + '&ts=' + Math.floor(Date.now() / 1000), {
         method: 'GET',
         headers: { 'X-Token': token, 'X-Request-Id': Date.now().toString() },
       })
@@ -112,7 +112,7 @@ test('[spec: lx-music/compile] derive and verify a declarative rule from two pro
   const [tokenStep, urlStep] = outcome.rule?.steps ?? []
   expect(tokenStep?.url).toBe('https://api.test/token?device=dev-{{random:10:l}}')
   expect(urlStep?.url).toBe(
-    'https://api.test/url?source={{source}}&id={{songmid}}&quality=320k',
+    'https://api.test/url?source={{source}}&id={{songmid}}&quality=320k&ts={{timestamp:s}}',
   )
   expect(urlStep?.headers?.['X-Token']).toBe('{{s0:data.token}}')
   expect(urlStep?.headers?.['X-Request-Id']).toBe('{{timestamp}}')

@@ -488,14 +488,28 @@ function charsetOf(token) {
   return null
 }
 
+function timestampPlaceholder(token) {
+  if (!/^\d{10}$|^\d{13}$/.test(token)) return null
+  const now = Date.now()
+  if (token.length === 13) {
+    const value = Number(token)
+    return value > now - 2 * 86400000 && value < now + 2 * 86400000 ? '{{timestamp}}' : null
+  }
+  const value = Number(token)
+  const seconds = Math.floor(now / 1000)
+  return value > seconds - 2 * 86400 && value < seconds + 2 * 86400 ? '{{timestamp:s}}' : null
+}
+
 function normalizePair(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return null
   const encodedNames = new Set()
   const canonical = (value) =>
-    value.replace(/\{\{([^{}|]+)\|url\}\}/g, (_match, name) => {
-      encodedNames.add(name)
-      return `{{${name}}}`
-    })
+    value
+      .replace(/\{\{([^{}|]+)\|url\}\}/g, (_match, name) => {
+        encodedNames.add(name)
+        return `{{${name}}}`
+      })
+      .replace(/\b\d{10,13}\b/g, (token) => timestampPlaceholder(token) ?? token)
   const left = canonical(a)
   const right = canonical(b)
   const finish = (value) => {
@@ -504,12 +518,6 @@ function normalizePair(a, b) {
     return out
   }
   if (left === right) return finish(left)
-  const now = Date.now()
-  const timestamp = (token) => {
-    if (!/^\d{13}$/.test(token)) return false
-    const value = Number(token)
-    return value > now - 2 * 86400000 && value < now + 2 * 86400000
-  }
   const tokensA = left.match(/[A-Za-z0-9]+|[^A-Za-z0-9]+/g) ?? []
   const tokensB = right.match(/[A-Za-z0-9]+|[^A-Za-z0-9]+/g) ?? []
   if (tokensA.length !== tokensB.length) return null
@@ -523,10 +531,6 @@ function normalizePair(a, b) {
     }
     if (!/^[A-Za-z0-9]+$/.test(left) || !/^[A-Za-z0-9]+$/.test(right)) return null
     if (left.length !== right.length) return null
-    if (timestamp(left) && timestamp(right)) {
-      out.push('{{timestamp}}')
-      continue
-    }
     const charset = charsetOf(left)
     if (!charset) return null
     out.push(`{{random:${left.length}:${charset}}}`)

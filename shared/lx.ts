@@ -123,6 +123,8 @@ export function renderTemplate(input: string, vars: Record<string, string>, step
       value = randomString(Number(random[1]), random[2] ?? 'l')
     } else if (key === 'timestamp') {
       value = String(Date.now())
+    } else if (key === 'timestamp:s') {
+      value = String(Math.floor(Date.now() / 1000))
     } else {
       const stepRef = /^s(\d+):(.+)$/.exec(key)
       if (stepRef) {

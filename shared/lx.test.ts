@@ -39,12 +39,12 @@ test('[spec: lx-music/templates] render input, step and volatile placeholders', 
   ]
   expect(
     renderTemplate(
-      'https://api.test/?source={{source}}&name={{name|url}}&token={{s0:data.token}}&url={{s1:url}}&loc={{s1:location}}&ts={{timestamp}}',
+      'https://api.test/?source={{source}}&name={{name|url}}&token={{s0:data.token}}&url={{s1:url}}&loc={{s1:location}}&ts={{timestamp}}&sec={{timestamp:s}}',
       vars,
       steps,
     ),
   ).toMatch(
-    /^https:\/\/api\.test\/\?source=wy&name=%E6%99%B4%E5%A4%A9&token=tok&url=https:\/\/cdn\.test\/a\.mp3&loc=https:\/\/next\.test\/&ts=\d{13}$/,
+    /^https:\/\/api\.test\/\?source=wy&name=%E6%99%B4%E5%A4%A9&token=tok&url=https:\/\/cdn\.test\/a\.mp3&loc=https:\/\/next\.test\/&ts=\d{13}&sec=\d{10}$/,
   )
   expect(renderTemplate('{{random:8:h}}', vars)).toMatch(/^[0-9a-f]{8}$/)
   expect(renderTemplate('{{missing}}', vars)).toBe('{{missing}}')
