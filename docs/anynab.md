@@ -121,12 +121,14 @@ Every release has these fields, and the fields of its protocol in an object name
 
 | Protocol | Object | Fields |
 | --- | --- | --- |
-| `torrent` | `torrent` | `magnetUri` or `torrentUrl` (at least one), `infoHash`, `seeders`, `leechers`, `grabs`, `files`, `downloadFactor`, `uploadFactor`, `minimumRatio`, `minimumSeedSeconds` |
+| `torrent` | `torrent` | `magnetUri` or `torrentUrl` (at least one), `infoHash`, `seeders`, `leechers`, `grabs`, `files`, `downloadFactor`, `uploadFactor`, `minimumRatio`, `minimumSeedSeconds`, `selection` |
 | `http` | `file` | `url`, `contentType`, `fileName`, `quality` (`lossless`, `high` or `standard`), `bitrate`, `durationMs` |
 | `cloudshare` | `share` | `provider`, `url`, `passcode`, `name`, `shareKind` (`file`, `folder` or `collection`), `files`, `verifiedAt` |
 | `usenet` | `nzb` | `url`, `grabs`, `group`, `poster`, `files` |
 
 A `downloadFactor` of `0` is freeleech, and an `uploadFactor` of `2` double upload credit. A `file.url` is fetched without the addon's key: it carries its own authorization, expires at `expiresAt`, and names the file in `Content-Disposition`. A share's `provider` is the drive it lives on, as one of the `id`s the manifest declares under `shares.providers`, and the addon has confirmed at search time that the share's root listing is readable and not empty.
+
+A torrent release may also carry `selection`, naming the part of the torrent that holds the work: `{ "type": "file", "fileIndex", "md5", "fileName" }` is one file of the torrent, and `{ "type": "range", "offset", "length", "offsetBase", "archive", "headerLength", "fileIndex", "filePath", "fileName", "md5" }` is a byte range of an archive the torrent holds, where `offsetBase` is `file` or `torrent` and says what `offset` counts from. A field a client does not need may be absent, and a client that does not know `selection` treats the release as the whole torrent, so an addon gives a work it can only reach inside an archive a release only when it can state the range.
 
 `GET /releases/{releaseId}` takes a release's `id`, so `{releaseId}` is at most 512 characters before percent-encoding, and returns that release as `GET /releases` would return it now: every field, with fresh links and current values such as seeders and leechers, read again from its source when the addon does not hold them. It answers `404` when the source no longer has the release.
 

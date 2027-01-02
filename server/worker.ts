@@ -10,7 +10,7 @@ import { cookieCloud, createSync, listSyncs, removeSync } from './cookiecloud'
 import { directory } from './definitions'
 import { localeOf, messagesFor, Problem, problemText } from './i18n'
 import { assertTrackerExit, create, instance, platformName, rows, setExit, testIndexer, update, view } from './indexers'
-import { nativeDirectory } from './native'
+import { bookDirectory, nativeDirectory } from './native'
 import { checkExit, exitInput, exits, tunnelExits, withExit } from './network'
 import { MusicResourceUnavailableError } from './providers'
 import { connect } from './sources'
@@ -59,7 +59,7 @@ app.use('*', async (c, next) => {
   c.header('Referrer-Policy', 'no-referrer')
   c.header('X-Content-Type-Options', 'nosniff')
   if (path.startsWith('/admin/') || path.startsWith('/auth/')) {
-    if (c.req.method !== 'GET' && c.req.header('Origin') !== new URL(c.req.url).origin) throw new HTTPException(403)
+    if (c.req.method !== 'GET' && c.req.header('Origin') !== URL.parse(c.req.url)?.origin) throw new HTTPException(403)
     if (path.startsWith('/admin/')) await admin(c)
   } else if (path === '/api') await client(c)
   else if (path.startsWith('/anynab/releases') || (path === '/anynab/manifest' && c.req.header('Authorization')))
@@ -82,10 +82,16 @@ app.get('/admin/keys', async (c) =>
 )
 app.post('/admin/keys', async (c) => {
   const body = await c.req.text()
+  let raw: unknown
+  try {
+    raw = body ? JSON.parse(body) : {}
+  } catch {
+    throw new HTTPException(400)
+  }
   const input = z
     .object({ protocols: z.array(z.enum(protocols)).min(1).max(3).default(['torrent', 'http']) })
     .strict()
-    .parse(body ? JSON.parse(body) : {})
+    .parse(raw)
   const enabled = protocols.filter((p) => input.protocols.includes(p)).join(',')
   const key = random()
   await c.env.DB.prepare('INSERT INTO client_keys(id,digest,created_at,updated_at,protocols) VALUES(?,?,?,?,?)')
@@ -124,7 +130,7 @@ app.post('/admin/exits/:source', async (c) => {
 app.get('/admin/sources', async (c) => {
   return c.json({
     sources: await Promise.all((await rows(c)).map((row) => view(c, row))),
-    directory: [...directory(localeOf(c)), ...nativeDirectory],
+    directory: [...directory(localeOf(c)), ...nativeDirectory, ...bookDirectory],
     routes: trackerRoutes(c),
     exits: exits(c),
   })
@@ -179,7 +185,7 @@ app.get('/api', index)
 app.route('/anynab', anynab)
 app.get('/dl/:token', download)
 app.post('/dl/:token', async (c) => {
-  if (c.req.header('Origin') !== new URL(c.req.url).origin) throw new HTTPException(403)
+  if (c.req.header('Origin') !== URL.parse(c.req.url)?.origin) throw new HTTPException(403)
   await admin(c)
   return download(c)
 })

@@ -1,6 +1,7 @@
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { allows, type C, type Protocol, protocols } from './auth'
+import { bookAdapter } from './books'
 import { groups, site } from './cardigann'
 import { lookupSite } from './cardigann/registry'
 import { musicIds } from './definitions'
@@ -32,6 +33,8 @@ export type Query = {
 }
 
 export function serves(platform: string, protocol: Protocol) {
+  const book = bookAdapter(platform)
+  if (book) return book.protocols.includes(protocol as 'torrent' | 'http')
   if (telegram(platform)) return protocol !== 'http'
   if (platform.startsWith('bt:')) return protocol === 'torrent'
   return protocol === 'http'

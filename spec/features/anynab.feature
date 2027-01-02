@@ -99,3 +99,12 @@ Feature: Search every release type through Anynab
     When a request carries no key, a revoked key, a key in the URL or an unsupported protocol version
     Then searches and lookups are refused
     And the manifest stays readable without a key
+
+  @anynab/books
+  Scenario: A book source serves ebooks over http and torrent
+    Given enabled book indexers that hold a work as a direct file and as a part of a torrent
+    When a client searches ebooks
+    Then the work comes back once per protocol, each release naming its source and kind
+    And a torrent release states the file or byte range that holds the work
+    And looking the release up by its id returns it with the same id and a fresh selection
+    And asking for one protocol returns only that protocol

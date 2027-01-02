@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { attachment } from './attachment'
 import { type C, digest, open, seal } from './auth'
+import { isBookRelease, selectionAttributes } from './books'
 import { deliver, directOnly, type Release, site } from './cardigann'
 import { type Approval, confirmation, readApproval } from './cardigann/actions'
 import type { Rule } from './cardigann/rules'
@@ -72,6 +73,7 @@ async function actionGrant(rule: Rule, title: string) {
   return { id, fingerprint: await fingerprint(rule), title }
 }
 export function delivery(platform: string, release: Release) {
+  if (release.http) return 'http'
   return !release.download || adapters.get(platform)?.resolvesMagnet || site(platform).download?.infohash
     ? 'magnet'
     : 'torrent'
@@ -167,7 +169,7 @@ export async function download(c: C) {
         ) {
           await audio.body?.cancel()
           throw new HTTPException(audio.status === 416 ? 416 : 502, {
-            message: `${new URL(r.url).hostname} answered ${audio.status} ${mime ?? ''}`,
+            message: `${URL.parse(r.url)?.hostname ?? 'source'} answered ${audio.status} ${mime ?? ''}`,
           })
         }
         return audio
@@ -232,6 +234,20 @@ export async function find(c: C) {
   const items = await Promise.all(
     hits.map(async ({ source, platform, generation, revision, track: t, share }) => {
       if ('delivery' in t) return { ...verifiedShare(t, share), source, platform, artists: [], qualities: [] }
+      if (isBookRelease(t)) {
+        const { download, magnet, privateMagnet, ...listed } = t
+        return {
+          ...listed,
+          delivery: delivery(platform, t),
+          requiresAction: site(platform).action,
+          resolution: undefined,
+          artists: [],
+          qualities: [],
+          source,
+          platform,
+          url: t.http?.url ?? (await torrentLink(c, source, generation, revision, platform, t)),
+        }
+      }
       if (!('artists' in t)) {
         const { download, magnet, privateMagnet, ...listed } = t
         return {
@@ -274,7 +290,10 @@ export async function index(c: C) {
   const { hits, failed, next } = await matches(c, query)
   if (next !== undefined) c.header('X-Next-Batch', String(next))
   if (failed.length) c.header('X-Failed-Sources', failed.join(','))
-  const feed = hits.filter((hit): hit is Match & { track: Release | TelegramResult } => !('artists' in hit.track))
+  const feed = hits.filter(
+    (hit): hit is Match & { track: Release | TelegramResult } =>
+      !('artists' in hit.track) && !(isBookRelease(hit.track) && !hit.track.magnet),
+  )
   const items = await Promise.all(
     feed.slice(offset, offset + limit).map(async ({ track: v, source, platform, generation, revision }) => {
       if ('delivery' in v)
@@ -322,6 +341,9 @@ export async function index(c: C) {
             peers: v.seeders !== undefined && v.leechers !== undefined ? v.seeders + v.leechers : undefined,
             magneturl: v.magnet,
           }).flatMap(([k, n]) => (n === undefined ? [] : [attribute(k, String(n))])),
+          ...(isBookRelease(v) && v.selection
+            ? selectionAttributes(v.selection).map(([key, value]) => attribute(key, value))
+            : []),
         ],
       }
     }),

@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { brand, repository } from '../shared/brand'
 import { driveNames } from '../shared/drives'
 import { allows, type C, digest, type Env, open, type Protocol, protocols, seal } from './auth'
+import { bookAdapter, bookRelease, isBookRelease, resolveBookDeliveries } from './books'
+import { bookContext } from './books/context'
 import { site, type Release as TrackerRelease } from './cardigann'
 import { music } from './definitions'
 import { localeOf } from './i18n'
@@ -23,7 +25,7 @@ const searches: Record<Kind, string[]> = {
   tv: ['q', 'title', 'season', 'episode'],
   album: ['q', 'artist', 'album'],
   song: ['q', 'artist', 'track'],
-  ebook: ['q', 'title', 'author'],
+  ebook: ['q', 'title', 'author', 'isbn'],
   audiobook: ['q', 'title', 'author'],
 }
 const described = ['title', 'year', 'season', 'episode', 'artist', 'album', 'track', 'author']
@@ -90,7 +92,7 @@ function search(c: C) {
   const listed = new Set(kind ? searches[kind] : ['q'])
   const read = (key: string) => (listed.has(key) ? text(c, key) : undefined)
   const q = read('q')
-  const [artist, author] = ['artist', 'author'].map(read)
+  const [artist, author, isbn] = ['artist', 'author', 'isbn'].map(read)
   const names = (key: string) => {
     if (!listed.has(key)) return []
     const given = (c.req.queries(key) ?? []).map((value) => z.string().trim().max(160).parse(value)).filter(Boolean)
@@ -144,7 +146,7 @@ function search(c: C) {
               ? {
                   ...base,
                   mode: 'book',
-                  q: words(title, author),
+                  q: words(title, author) || words(isbn),
                   cat: kind === 'audiobook' ? [3030] : [],
                   aliases: otherTitles.map((name) => ({ q: words(name, author) })),
                 }
@@ -169,6 +171,7 @@ const state = z.union([
   z.tuple([z.literal('torrent'), z.string(), z.enum(kindNames), z.string(), z.string()]),
   z.tuple([z.literal('telegram'), z.string(), z.enum(kindNames), z.number(), z.string()]),
   z.tuple([z.literal('http'), z.string(), z.enum(kindNames), z.string(), z.enum(qualities), z.string()]),
+  z.tuple([z.literal('book'), z.string(), z.enum(kindNames), z.string(), z.enum(['torrent', 'http'])]),
 ])
 type State = z.infer<typeof state>
 const idLimit = 512
@@ -206,6 +209,46 @@ async function present(c: C, hit: Match, wanted: Kind | undefined) {
   const { source: sourceId, platform, generation, revision, track } = hit
   const source = { id: sourceId, ...publishedAt(platform, localeOf(c)) }
   const expiresAt = () => new Date(Date.now() + linkLifetime).toISOString()
+  if (isBookRelease(track)) {
+    const kind = wanted ?? 'ebook'
+    const protocol = track.http ? 'http' : 'torrent'
+    if (!track.http && !track.magnet) return []
+    const id = await seal(c, releaseScope, ['book', sourceId, kind, track.book.id, protocol] as State, true)
+    const common = {
+      id,
+      title: track.title,
+      kind,
+      size: track.size,
+      publishedAt: iso(track.published),
+      source,
+      infoUrl: track.details,
+      ...(track.book.isbn && { subject: { isbn: track.book.isbn } }),
+    }
+    if (protocol === 'http')
+      return [
+        {
+          ...common,
+          protocol: 'http',
+          file: {
+            url: track.http!.url,
+            contentType: track.http!.contentType,
+            fileName: track.http!.fileName,
+          },
+        },
+      ]
+    return [
+      {
+        ...common,
+        protocol: 'torrent',
+        torrent: {
+          magnetUri: track.magnet,
+          infoHash: infoHash(track.magnet),
+          seeders: track.seeders,
+          ...(track.selection && { selection: track.selection }),
+        },
+      },
+    ]
+  }
   if ('delivery' in track) {
     const kind = wanted ?? kindOf(track.category)
     if (!kind) return []
@@ -327,9 +370,11 @@ anynab.get('/releases', async (c) => {
       search: fingerprint,
       exp: Date.now() + linkLifetime,
     })
-    const url = new URL(c.req.url)
-    url.searchParams.set('cursor', pagination.nextCursor)
-    c.header('Link', `<${url.href}>; rel="next"`)
+    const url = URL.parse(c.req.url)
+    if (url) {
+      url.searchParams.set('cursor', pagination.nextCursor)
+      c.header('Link', `<${url.href}>; rel="next"`)
+    }
   }
   const locale = localeOf(c)
   return c.json({
@@ -348,6 +393,39 @@ anynab.get('/releases/:releaseId', async (c) => {
   const found = parsed.data
   const [, sourceId, kind] = found
   const row = await instance(c, sourceId)
+  if (found[0] === 'book') {
+    const [, , , bookId, requested] = found
+    if (row.status !== 'enabled' || !serves(row.platform, requested) || !allows(c, requested))
+      throw new HTTPException(404)
+    const adapter = bookAdapter(row.platform)
+    if (!adapter) throw new HTTPException(404)
+    const ctx = bookContext(adapter, bookId)
+    const listed = adapter.lookup
+      ? await withExit(c, row.exit_name, () => adapter.lookup!(ctx, bookId), row.revision)
+      : undefined
+    if (!listed) throw new HTTPException(404)
+    const deliveries = await withExit(
+      c,
+      row.exit_name,
+      () => resolveBookDeliveries(row.platform, adapter, ctx, [listed], true),
+      row.revision,
+    )
+    const delivery = (deliveries[0] ?? []).find((item) => item.protocol === requested)
+    if (!delivery) throw new HTTPException(404)
+    const [release] = await present(
+      c,
+      {
+        source: row.id,
+        platform: row.platform,
+        generation: row.generation,
+        revision: row.revision,
+        track: bookRelease(listed, delivery),
+      },
+      kind,
+    )
+    if (!release) throw new HTTPException(404)
+    return c.json({ ...release, id: releaseId })
+  }
   const protocol: Protocol =
     found[0] === 'http' ? 'http' : found[0] === 'torrent' || found[4].startsWith('magnet:') ? 'torrent' : 'cloudshare'
   if (row.status !== 'enabled' || !serves(row.platform, protocol) || !allows(c, protocol)) throw new HTTPException(404)

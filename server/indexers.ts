@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { Locale } from '../shared/locale'
 import { trackerKey } from '../shared/tracker'
 import { type C, digest, open, random, seal } from './auth'
+import { bookAdapter } from './books'
 import { directOnly, searchSite, site } from './cardigann'
 import { lookupSite, sites } from './cardigann/registry'
 import { browserSignIn } from './cardigann/rules'
@@ -172,10 +173,8 @@ export async function testIndexer(c: C) {
         row.exit_name,
         async () => {
           const location = site(row.platform).route ? {} : await checkExit(c, row.exit_name)
-          if (
-            !(await searchSite(row.platform, input.probe ?? 'Ubuntu', [], true, (await connection(c, row))?.account))
-              .length
-          )
+          const term = input.probe ?? bookAdapter(row.platform)?.probe ?? 'Ubuntu'
+          if (!(await searchSite(row.platform, term, [], true, (await connection(c, row))?.account)).length)
             throw new HTTPException(502)
           if ((await instance(c, row.id)).revision !== row.revision) throw new HTTPException(410)
           return { id: row.id, exit: row.exit_name, ...location }
@@ -210,7 +209,8 @@ export async function testIndexer(c: C) {
     if (!site(platform).login && account !== undefined) throw new HTTPException(400)
     return withExit(c, exit, async () => {
       const value = site(platform).login ? await trackerConnection(platform, account) : null
-      const results = await searchSite(platform, probe ?? 'Ubuntu', [], true, value?.account)
+      const term = probe ?? bookAdapter(platform)?.probe ?? 'Ubuntu'
+      const results = await searchSite(platform, term, [], true, value?.account)
       if (!results.length) throw new HTTPException(502)
       const id = uuid7()
       return {

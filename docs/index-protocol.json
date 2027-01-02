@@ -12,7 +12,7 @@
         "tags": [
           "Torznab"
         ],
-        "description": "Returns torrents and magnets only; recordings and cloud shares are served by Anynab. t=caps advertises enabled capabilities by instance. t=movie and t=tvsearch filter titles with q within the requested categories. Only tvsearch accepts season and ep. Use t=music or t=search with q or a combination of artist, album and track (1–160 characters). source filters by platform or UUID. indexer selects an exact saved ID. t=search includes public, semi-private and private trackers and public Telegram channels. Authenticated tracker results omit upstream URLs and magnets. Sign in again on the indexer if its session expires. cat accepts comma-separated Torznab category IDs. Items carry available details, date, byte size, categories, seeders, leechers and magneturl. Optional downloadvolumefactor and uploadvolumefactor attributes give traffic multipliers. A download factor of 0 means freeleech and an upload factor of 2 means double upload credit. t=music with album and no track requests whole releases from music trackers, with a track it requests songs from music trackers. Use t=book for ebooks and t=search with cat=3030 for audiobooks. Routing v1 lists enabled release kinds in kinds and the batch size in batchSize. Start at batch=0 for up to three peers per group. Specialist private trackers precede general private and public sources. Follow X-Next-Batch until absent. Omit batch for a fresh search. Cooling sources are skipped. A key that does not allow torrents receives no items. Deduplicate by guid across batches. For magnets use magneturl. A requiresaction attribute (thanks, comment, login) indicates interactive administrator confirmation. A partial response names failed catalogues in X-Failed-Sources.",
+        "description": "Returns torrents and magnets only; recordings and cloud shares are served by Anynab. t=caps advertises enabled capabilities by instance. t=movie and t=tvsearch filter titles with q within the requested categories. Only tvsearch accepts season and ep. Use t=music or t=search with q or a combination of artist, album and track (1–160 characters). source filters by platform or UUID. indexer selects an exact saved ID. t=search includes public, semi-private and private trackers and public Telegram channels. Authenticated tracker results omit upstream URLs and magnets. Sign in again on the indexer if its session expires. cat accepts comma-separated Torznab category IDs. Items carry available details, date, byte size, categories, seeders, leechers and magneturl. Optional downloadvolumefactor and uploadvolumefactor attributes give traffic multipliers. A download factor of 0 means freeleech and an upload factor of 2 means double upload credit. t=music with album and no track requests whole releases from music trackers, with a track it requests songs from music trackers. Use t=book for ebooks and t=search with cat=3030 for audiobooks. Routing v1 lists enabled release kinds in kinds and the batch size in batchSize. Start at batch=0 for up to three peers per group. Specialist private trackers precede general private and public sources. Follow X-Next-Batch until absent. Omit batch for a fresh search. Cooling sources are skipped. A key that does not allow torrents receives no items. Deduplicate by guid across batches. For magnets use magneturl. A book item whose torrent holds the work in one file or a byte range carries selectiontype and the fields that name that part: fileindex, md5, filename, offset, length, archive, headerlength, offsetbase and filepath. A requiresaction attribute (thanks, comment, login) indicates interactive administrator confirmation. A partial response names failed catalogues in X-Failed-Sources.",
         "security": [
           {
             "clientKey": []
@@ -1000,15 +1000,59 @@
                               },
                               "minimumSeedSeconds": {
                                 "type": "integer"
+                              },
+                              "selection": {
+                                "type": "object",
+                                "required": [
+                                  "type"
+                                ],
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "file",
+                                      "range"
+                                    ]
+                                  },
+                                  "fileIndex": {
+                                    "type": "integer"
+                                  },
+                                  "md5": {
+                                    "type": "string"
+                                  },
+                                  "fileName": {
+                                    "type": "string"
+                                  },
+                                  "offset": {
+                                    "type": "integer"
+                                  },
+                                  "length": {
+                                    "type": "integer"
+                                  },
+                                  "offsetBase": {
+                                    "type": "string",
+                                    "enum": [
+                                      "file",
+                                      "torrent"
+                                    ]
+                                  },
+                                  "archive": {
+                                    "type": "string"
+                                  },
+                                  "headerLength": {
+                                    "type": "integer"
+                                  },
+                                  "filePath": {
+                                    "type": "string"
+                                  }
+                                }
                               }
                             }
                           },
                           "file": {
                             "type": "object",
                             "required": [
-                              "url",
-                              "contentType",
-                              "quality"
+                              "url"
                             ],
                             "properties": {
                               "url": {
@@ -1421,15 +1465,59 @@
                         },
                         "minimumSeedSeconds": {
                           "type": "integer"
+                        },
+                        "selection": {
+                          "type": "object",
+                          "required": [
+                            "type"
+                          ],
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "file",
+                                "range"
+                              ]
+                            },
+                            "fileIndex": {
+                              "type": "integer"
+                            },
+                            "md5": {
+                              "type": "string"
+                            },
+                            "fileName": {
+                              "type": "string"
+                            },
+                            "offset": {
+                              "type": "integer"
+                            },
+                            "length": {
+                              "type": "integer"
+                            },
+                            "offsetBase": {
+                              "type": "string",
+                              "enum": [
+                                "file",
+                                "torrent"
+                              ]
+                            },
+                            "archive": {
+                              "type": "string"
+                            },
+                            "headerLength": {
+                              "type": "integer"
+                            },
+                            "filePath": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     },
                     "file": {
                       "type": "object",
                       "required": [
-                        "url",
-                        "contentType",
-                        "quality"
+                        "url"
                       ],
                       "properties": {
                         "url": {

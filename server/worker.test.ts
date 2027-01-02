@@ -7,6 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import channels from '../shared/telegram-channels.json'
 import type { Env } from './auth'
 import { type C, digest, open, seal } from './auth'
+import { resetBookCaches } from './books'
 import { musicFetch } from './network'
 import { MusicResourceUnavailableError } from './providers'
 import * as shareCheck from './share-check'
@@ -190,6 +191,7 @@ const upgrade = readFileSync('migrations/0003_indexers.sql', 'utf8')
 beforeEach(async () => {
   vi.clearAllMocks()
   caches.fresh()
+  resetBookCaches()
   keys.clear()
   db = new DatabaseSync(':memory:')
   db.exec(readFileSync('migrations/0001_music.sql', 'utf8'))
@@ -3299,4 +3301,203 @@ test('[spec: anynab/access] only a client key in the header searches, and only k
   )
   expect((await anynab('/releases?kind=song&q=Song', key)).status).toBe(401)
   expect((await anynab('/manifest', key)).status).toBe(401)
+})
+
+const bookMd5 = '4da134766d7eac4ef9e53b4f5a710f32'
+const bookHash = '3851fc8664bfa4fd1c368cc961a3f79fc7be68c0'
+const insideMd5 = '853d1bc260f50b98e862a87f151119c1'
+const insideHash = '5985650c146e0ed3e2ebd722fbeadf0c51f59568'
+const insideMagnet = `magnet:?xt=urn:btih:${insideHash}&dn=annas-archive-ia-lcpdf-n.tar`
+
+async function saveBookIndexer(cookie: string, platform: string) {
+  const test = await call('/admin/indexer-tests', { platform, exit: 'direct' }, '', cookie)
+  expect(test.status, platform).toBe(200)
+  const saved = await call('/admin/indexers', await test.json(), '', cookie)
+  expect(saved.status, platform).toBe(201)
+  return ((await saved.json()) as { id: string }).id
+}
+
+test('[spec: anynab/books] a book source serves ebooks over http and torrent with its selection', async () => {
+  const cookie = await owner()
+  const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(String(input))
+    if (url.hostname === 'swarm.manycopies.org') {
+      if (url.pathname === '/find')
+        return Response.json({
+          rows: [
+            {
+              kind: 'book',
+              key: `epub:${bookMd5}`,
+              title: 'Mémoires de Casanova - tome 6',
+              author: 'CASANOVA',
+              lang: 'fr',
+              format: 'epub',
+              bytes: 782697,
+            },
+          ],
+        })
+      if (url.pathname.endsWith('/e4d.json'))
+        return Response.json({ [bookMd5]: [bookHash, 83367361227, 21520, 6942, '11006448', 782697] })
+    }
+    return new Response('missing', { status: 404 })
+  })
+  try {
+    const id = await saveBookIndexer(cookie, 'bt:Book:1:manycopies')
+    const sources = (await (await call('/admin/sources', undefined, '', cookie)).json()) as {
+      directory: Item[]
+      sources: Item[]
+    }
+    expect(sources.directory).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'bt:Book:1:manycopies', name: 'Many Copies', probe: 'alice' }),
+        expect.objectContaining({ id: 'bt:Book:1:lastshelf', name: 'The Last Shelf', probe: 'alice' }),
+      ]),
+    )
+    expect(sources.sources).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id, platform: 'bt:Book:1:manycopies', search: true })]),
+    )
+    const found = await items('kind=ebook&title=Casanova')
+    const http = found.find((item) => item.protocol === 'http')
+    const torrent = found.find((item) => item.protocol === 'torrent')
+    expect(torrent).toBeDefined()
+    expect(http).toMatchObject({
+      protocol: 'http',
+      kind: 'ebook',
+      source: { id, name: 'Many Copies', url: 'https://manycopies.org/' },
+      file: {
+        url: `https://swarm.manycopies.org/download/epub%3A${bookMd5}`,
+        fileName: 'Mémoires de Casanova - tome 6.epub',
+      },
+    })
+    expect(torrent).toMatchObject({
+      protocol: 'torrent',
+      kind: 'ebook',
+      torrent: {
+        magnetUri: `magnet:?xt=urn:btih:${bookHash}&so=6942`,
+        infoHash: bookHash,
+        selection: { type: 'file', fileIndex: 6942, md5: bookMd5 },
+      },
+    })
+    // [spec: anynab/lookup]
+    const lookup = await anynab(`/releases/${encodeURIComponent(torrent!.id)}`)
+    expect(lookup.status).toBe(200)
+    expect(await lookup.json()).toMatchObject({
+      id: torrent!.id,
+      protocol: 'torrent',
+      torrent: { magnetUri: `magnet:?xt=urn:btih:${bookHash}&so=6942`, selection: { type: 'file', fileIndex: 6942 } },
+    })
+    // [spec: anynab/protocols]
+    expect((await items('kind=ebook&title=Casanova&protocol=http')).map((item) => item.protocol)).toEqual(['http'])
+    expect((await items('kind=ebook&title=Casanova&protocol=torrent')).map((item) => item.protocol)).toEqual([
+      'torrent',
+    ])
+    // [spec: books/selection]
+    const feed = await (await call('/api?t=book&q=Casanova')).text()
+    expect(feed).toContain('selectiontype')
+    expect(feed).toContain('fileindex')
+    expect(feed).toContain('6942')
+    expect(feed).not.toContain('protocol=http')
+    const signed = /<enclosure[^>]*url="([^"]+)"/.exec(feed)?.[1]
+    expect(signed).toBeTruthy()
+    const redirect = await app.request(
+      signed!.replaceAll('&amp;', '&'),
+      { headers: { Authorization: 'Bearer client' } },
+      env,
+    )
+    expect(redirect.status).toBe(302)
+    expect(redirect.headers.get('Location')).toContain(`urn:btih:${bookHash}`)
+  } finally {
+    upstream.mockRestore()
+  }
+})
+
+test('[spec: anynab/books] an archive member carries the byte range its source reports', async () => {
+  const cookie = await owner()
+  const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(String(input))
+    if (url.hostname === 'catalog.thelastshelf.org') {
+      if (url.pathname === '/api/buscar')
+        return Response.json({
+          resultados: [
+            {
+              md5: insideMd5,
+              titulo: 'Three body problem in nuclear and particle physics',
+              autor: 'Bock',
+              idiomas: 'en',
+              extension: 'pdf',
+              tamano: 36049808,
+            },
+          ],
+        })
+      if (url.pathname === `/api/libro/${insideMd5}`)
+        return Response.json({
+          md5: insideMd5,
+          titulo: 'Three body problem in nuclear and particle physics',
+          solo_contenedor: true,
+          en_torrent: true,
+          tamano: 36049808,
+          torrents: [{ btih: insideHash, magnet: insideMagnet, seeders: 11, tamano: 1703051479040, contenedor: true }],
+        })
+      if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST') return Response.json({ trabajo: 'job1' })
+      if (url.pathname === '/api/job/job1')
+        return Response.json({
+          estado: 'listo',
+          resultado: {
+            torrents: [
+              {
+                btih: insideHash,
+                magnet: insideMagnet,
+                seeders: 11,
+                libros: [
+                  {
+                    md5: insideMd5,
+                    inicio: 311744969728,
+                    fin: null,
+                    cab: null,
+                    tipo: 'tar',
+                    global: false,
+                    tam: 36049808,
+                    nombre_original: 'nuclearreactions0000inte.pdf',
+                  },
+                ],
+              },
+            ],
+          },
+        })
+    }
+    return new Response('missing', { status: 404 })
+  })
+  try {
+    const id = await saveBookIndexer(cookie, 'bt:Book:1:lastshelf')
+    const found = await items('kind=ebook&title=Three%20body%20problem')
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({
+      protocol: 'torrent',
+      kind: 'ebook',
+      source: { id, name: 'The Last Shelf', url: 'https://thelastshelf.org/' },
+      torrent: {
+        magnetUri: insideMagnet,
+        infoHash: insideHash,
+        seeders: 11,
+        selection: {
+          type: 'range',
+          offset: 311744969728,
+          length: 36049808,
+          offsetBase: 'file',
+          archive: 'tar',
+          fileName: 'nuclearreactions0000inte.pdf',
+          md5: insideMd5,
+        },
+      },
+    })
+    const lookup = await anynab(`/releases/${encodeURIComponent(found[0].id)}`)
+    expect(lookup.status).toBe(200)
+    expect(await lookup.json()).toMatchObject({ id: found[0].id, torrent: { selection: { type: 'range' } } })
+    const feed = await (await call('/api?t=book&q=Three')).text()
+    expect(feed).toContain('selectiontype')
+    expect(feed).toContain('311744969728')
+    expect(feed).toContain('nuclearreactions0000inte.pdf')
+  } finally {
+    upstream.mockRestore()
+  }
 })
