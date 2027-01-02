@@ -3490,9 +3490,13 @@ test('[spec: anynab/books] an archive member carries the byte range its source r
         },
       },
     })
+    const plans = () =>
+      upstream.mock.calls.filter(([url, init]) => String(url).endsWith('/api/plan') && init?.method === 'POST').length
+    expect(plans()).toBe(1)
     const lookup = await anynab(`/releases/${encodeURIComponent(found[0].id)}`)
     expect(lookup.status).toBe(200)
     expect(await lookup.json()).toMatchObject({ id: found[0].id, torrent: { selection: { type: 'range' } } })
+    expect(plans()).toBe(1)
     const feed = await (await call('/api?t=book&q=Three')).text()
     expect(feed).toContain('selectiontype')
     expect(feed).toContain('311744969728')

@@ -3,7 +3,7 @@ import { readBoundedBody } from '../providers/bounded-body'
 import type { BookAdapter } from './types'
 
 const limit = 2_097_152
-const retryDelay = 800
+const retryDelay = 3000
 
 function allowlisted(value: string | undefined, origin: string) {
   const href = value ? URL.parse(value) : undefined
@@ -38,7 +38,7 @@ export function bookContext(adapter: BookAdapter, q = '', cat: number[] = []): C
       let response = await send()
       if (response.status === 429 || response.status === 503) {
         await response.body?.cancel()
-        await new Promise((resolve) => setTimeout(resolve, retryDelay))
+        await new Promise((resolve) => setTimeout(resolve, response.status === 429 ? retryDelay : 800))
         response = await send()
       }
       if (!response.ok) {
