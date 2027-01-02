@@ -306,3 +306,48 @@ test('[spec: books/selection] torznab attributes name every part of a selection'
     ['offsetbase', 'file'],
   ])
 })
+
+test('[spec: books/lastshelf-failure] a plan failure surfaces and is not cached as an empty result', async () => {
+  const inside = '853d1bc260f50b98e862a87f151119c1'
+  const insideHash = '5985650c146e0ed3e2ebd722fbeadf0c51f59568'
+  let planStatus = 429
+  const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname === '/api/buscar')
+      return json({
+        resultados: [{ md5: inside, titulo: 'Nuclear reactions', idiomas: 'en', extension: 'pdf', tamano: 36049808 }],
+      })
+    if (url.pathname === `/api/libro/${inside}`)
+      return json({
+        md5: inside,
+        titulo: 'Nuclear reactions',
+        solo_contenedor: true,
+        en_torrent: true,
+        tamano: 36049808,
+        torrents: [{ btih: insideHash, magnet: `magnet:?xt=urn:btih:${insideHash}`, seeders: 11, contenedor: true }],
+      })
+    if (url.pathname === '/api/plan' && (init?.method ?? 'GET') === 'POST')
+      return planStatus === 200 ? json({ trabajo: 'job1' }) : json({ error: 'too many requests' }, planStatus)
+    if (url.pathname === '/api/job/job1')
+      return json({
+        estado: 'listo',
+        resultado: {
+          torrents: [
+            {
+              btih: insideHash,
+              magnet: `magnet:?xt=urn:btih:${insideHash}`,
+              seeders: 11,
+              libros: [{ md5: inside, inicio: 311744969728, tam: 36049808, tipo: 'tar', global: false }],
+            },
+          ],
+        },
+      })
+    return new Response('missing', { status: 404 })
+  })
+  await expect(searchSite('bt:Book:1:lastshelf', 'three body')).rejects.toThrow('Book source answered 429')
+  planStatus = 200
+  const releases = await searchSite('bt:Book:1:lastshelf', 'three body')
+  expect(releases).toHaveLength(1)
+  expect(releases[0].selection).toMatchObject({ type: 'range', offset: 311744969728, length: 36049808 })
+  expect(upstream).toHaveBeenCalled()
+})

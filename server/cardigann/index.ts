@@ -275,15 +275,14 @@ function redirectMagnet(rule: Rule, value: string) {
 export async function deliver(platform: string, value: string, account?: unknown, approval?: Approval) {
   const rule = site(platform)
   if (bookAdapter(platform)) {
-    const redirect = redirectMagnet(rule, value)
-    if (redirect) return redirect
+    const location = magnet(value) ? value : undefined
     const href = URL.parse(value)
-    if (href?.protocol === 'https:' && !href.username && !href.password)
-      return new Response(null, {
-        status: 302,
-        headers: { Location: href.href, 'Cache-Control': 'private, no-store' },
-      })
-    throw Error('Invalid book delivery')
+    const target = location ?? (href?.protocol === 'https:' && !href.username && !href.password ? href.href : undefined)
+    if (!target) throw Error('Invalid book delivery')
+    return new Response(null, {
+      status: 302,
+      headers: { Location: target, 'Cache-Control': 'private, no-store' },
+    })
   }
   const adapter = adapters.get(platform)
   if (adapter) {

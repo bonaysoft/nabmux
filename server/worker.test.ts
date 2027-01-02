@@ -3405,7 +3405,7 @@ test('[spec: anynab/books] a book source serves ebooks over http and torrent wit
       env,
     )
     expect(redirect.status).toBe(302)
-    expect(redirect.headers.get('Location')).toContain(`urn:btih:${bookHash}`)
+    expect(redirect.headers.get('Location')).toBe(`magnet:?xt=urn:btih:${bookHash}&so=6942`)
   } finally {
     upstream.mockRestore()
   }

@@ -33,3 +33,10 @@ Feature: Search ebooks from book indexers
     Given a book release with a file or a range selection
     When a Torznab client reads the feed
     Then the item names the selection type and the fields that identify its part
+
+  @books/lastshelf-failure
+  Scenario: A source failure is reported instead of dropping books
+    Given The Last Shelf cannot answer where a book sits
+    When the indexer resolves that book
+    Then the failure is reported for the source
+    And a later search that the source answers returns the book

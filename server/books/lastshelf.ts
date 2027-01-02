@@ -153,7 +153,7 @@ async function resolveMany(ctx: Context, hits: BookHit[]): Promise<BookDelivery[
     .filter(({ libro }) => libro?.solo_contenedor && libro.en_torrent)
     .map(({ hit }) => hit.md5 ?? hit.id)
   const planned = new Map<string, { torrent: PlanTorrent; book: PlanBook }>()
-  for (const torrent of await planTorrents(ctx, [...new Set(containers)]).catch(() => [])) {
+  for (const torrent of await planTorrents(ctx, [...new Set(containers)])) {
     for (const book of torrent.libros ?? []) {
       const md5 = String(book.md5 ?? '')
         .trim()
