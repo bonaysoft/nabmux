@@ -6,7 +6,7 @@ Music platforms and trackers are the same thing to the administrator: an indexer
 
 ## What clients can collect
 
-- **Music.** 13 providers, each able to deliver a full recording, through Anynab. Migu, Qianqian, 5sing and NetEase need a network exit in mainland China; NetEase recordings then download straight from its CDN. A result the account may not retrieve is never offered. NetEase and QQ Music offer a recording only at the qualities the connected account may retrieve, and NetEase, QQ Music and Kuwo check the account's rights again at retrieval. See the [individual access checks](delivery.md#music-source-checks).
+- **Music.** 13 first-party providers, plus compiled community sources from LX Music scripts, each able to deliver a full recording, through Anynab. Migu, Qianqian, 5sing and NetEase need a network exit in mainland China; NetEase recordings then download straight from its CDN. A result the account may not retrieve is never offered. NetEase and QQ Music offer a recording only at the qualities the connected account may retrieve, and NetEase, QQ Music and Kuwo check the account's rights again at retrieval. Community sources are labelled, opt-in, need no credentials and are refreshed by a daily workflow. See the [individual access checks](delivery.md#music-source-checks).
 - **Public trackers.** The pinned Jackett and Prowlarr definitions cover the public sites in the [current inventory](../trackers.lock.json). Public HTTPS trackers use Direct. HTTP, local and I2P origins require a site-specific exit.
 - **Private trackers.** The same inventory counts private and semi-private sites. Sessions and credentials stay on the server.
 - **Telegram channels.** Public channels supply magnets to both protocols and verified cloud shares to Anynab.

@@ -91,6 +91,8 @@ const definition = z.object({
   categories: z.array(category).optional(),
   browserSync: z.boolean(),
   signIn: z.string().url().optional(),
+  community: z.boolean().optional(),
+  version: z.string().optional(),
 })
 export type Definition = z.infer<typeof definition>
 const sources = z.object({

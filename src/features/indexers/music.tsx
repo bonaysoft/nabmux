@@ -32,12 +32,15 @@ function PublicMusic({
   })
   const on = !!existing?.enabled
   const m = messages()
+  const community = platform.community
+    ? [m.rows.community, platform.version].filter(Boolean).join(' · ')
+    : undefined
   return (
     <li className="flex min-h-14 min-w-0 items-center gap-3 rounded-lg px-3 py-2">
       <Monogram name={platform.name} enabled={on} />
       <RowText
         name={platform.name}
-        note={activate.error ? activate.error.message : existing && !on ? m.disabled : undefined}
+        note={activate.error ? activate.error.message : existing && !on ? m.disabled : community}
         tone={activate.error ? 'error' : undefined}
       />
       {on ? (

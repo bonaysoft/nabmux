@@ -45,6 +45,7 @@ export const messages = defineMessages(
       manual: 'Enter credentials',
       optional: 'Credentials optional',
       noSignIn: 'No sign-in needed',
+      community: 'Community source',
       magnetOnly: 'Magnet links only',
       confirm: (action: Action) =>
         ({
@@ -295,6 +296,7 @@ export const messages = defineMessages(
       manual: '手动填写凭据',
       optional: '可选填写凭据',
       noSignIn: '无需登录',
+      community: '社区音源',
       magnetOnly: '仅交付磁链',
       confirm: (action) => `取种需确认${{ thanks: '致谢', comment: '评论', login: '重新登录' }[action]}`,
       dedicatedExit: (route) =>

@@ -2,6 +2,7 @@ import type { Locale } from '../../shared/locale'
 import { catalogues } from './catalogues'
 import { fivesingMusicPlatform, searchFivesing } from './fivesing'
 import { kuwoMusicPlatform } from './kuwo'
+import { lxMusicCatalogues } from './lx'
 import { searchKuwo } from './kuwo/search'
 import { miguMusicPlatform, searchMigu } from './migu'
 import { neteaseMusicPlatform, search } from './netease'
@@ -43,4 +44,5 @@ export const musicCatalogues = [
   ]),
   connected(fivesingMusicPlatform, '5sing', 'https://5sing.kugou.com/', searchFivesing, ['standard']),
   ...catalogues,
+  ...lxMusicCatalogues,
 ]

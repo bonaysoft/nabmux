@@ -47,6 +47,9 @@ export interface MusicPlatformSession {
     trackId: string
     quality: MusicDownloadQuality
     durationMs?: number | null
+    title?: string
+    artists?: string[]
+    album?: string
     verified?: ResolvedMusicResource
   }): Promise<ResolvedMusicResource>
 }

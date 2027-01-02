@@ -182,6 +182,25 @@ test('[spec: indexers/accounts] CookieCloud capability alone separates synced pl
   cache.clear()
 })
 
+test('[spec: lx-music/catalogues] label a community source with its version', () => {
+  const d: Definition = {
+    ...a,
+    type: 'music',
+    id: 'lx:xinghai',
+    name: '星海音乐源',
+    community: true,
+    version: 'v3.2.23',
+  }
+  const cache = new QueryClient()
+  mount(
+    <QueryClientProvider client={cache}>
+      <MusicDirectory platforms={[d]} sources={[]} query="" synced={false} add={vi.fn()} manage={vi.fn()} />
+    </QueryClientProvider>,
+  )
+  expect(host.textContent).toContain('Community source · v3.2.23')
+  cache.clear()
+})
+
 test('[spec: indexers/public-music] activate a public source without opening account setup', async () => {
   const d: Definition = { ...a, type: 'music', id: 'audius', name: 'Audius' }
   const cache = new QueryClient()

@@ -1,0 +1,518 @@
+{
+  "source": "pdone/lx-music-source",
+  "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+  "sources": [
+    {
+      "id": "allinone",
+      "name": "仓库音源整合",
+      "version": "v1.0.0",
+      "author": "pdone",
+      "homepage": "https://github.com/pdone/lx-music-source",
+      "script": "allinone/latest.js",
+      "sha256": "6a967cc7cdccf99c3b9f398a9926ac8fe0a484664c2cbca45918a550a3aa56cc",
+      "hosts": [
+        "fsandroid.tx.kugou.com",
+        "kw-er.kuwo.cn",
+        "oiapi.net",
+        "yy.kxwa.top"
+      ],
+      "rules": [
+        {
+          "platform": "kw",
+          "quality": "flac",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://oiapi.net/api/Kuwo?msg={{name|url}}%20{{singer|url}}&n=1&br=1",
+              "headers": {
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+              }
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/?source={{source}}&quality=128k&songmid={{songmid}}&albumId={{albumId}}&mainHash={{_types.128k.hash}}&hash={{_types.128k.hash}}",
+              "headers": {
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "320k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/?source={{source}}&quality=320k&songmid={{songmid}}&albumId={{albumId}}&mainHash={{_types.128k.hash}}&hash={{_types.320k.hash}}",
+              "headers": {
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "flac",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/?source={{source}}&quality=flac&songmid={{songmid}}&albumId={{albumId}}&mainHash={{_types.128k.hash}}&hash={{_types.flac.hash}}",
+              "headers": {
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        }
+      ]
+    },
+    {
+      "id": "doubao",
+      "name": "豆包定制[聚合音源]",
+      "version": "11.11 接口满编版",
+      "author": "豆包定制",
+      "homepage": "https://github.com/pdone/lx-music-source",
+      "script": "doubao/latest.js",
+      "sha256": "c630fa29c6f7f1b7edd6b7a17b0e122cae475161d1e055d5082a8a250197f1c2",
+      "hosts": [
+        "kw-bj.kuwo.cn",
+        "kw-er.kuwo.cn",
+        "oiapi.net"
+      ],
+      "rules": [
+        {
+          "platform": "wy",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://oiapi.net/api/Kuwo?msg={{name|url}}{{albumName|url}}&n=1&br=7"
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        },
+        {
+          "platform": "tx",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://oiapi.net/api/Kuwo?msg={{name|url}}{{albumName|url}}&n=1&br=7"
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://oiapi.net/api/Kuwo?msg={{name|url}}{{albumName|url}}&n=1&br=7"
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        }
+      ]
+    },
+    {
+      "id": "feichangdao",
+      "name": "非常刀",
+      "version": "v5",
+      "author": "群主要进去",
+      "homepage": "https://github.com/pdone/lx-music-source",
+      "script": "feichangdao/latest.js",
+      "sha256": "49486cab064e64d5ad63723e670c44ee55eadadcc790ccf493351fbde64284d7",
+      "hosts": [
+        "kw-er.kuwo.cn",
+        "oiapi.net"
+      ],
+      "rules": [
+        {
+          "platform": "kw",
+          "quality": "flac",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://oiapi.net/api/Kuwo?msg={{name|url}}%20{{singer|url}}&n=1&br=1",
+              "headers": {
+                "Accept": "application/json"
+              }
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        }
+      ]
+    },
+    {
+      "id": "helloworld",
+      "name": "𝖧౿ᥣᥣ𝗈 Ԝ𝗈𝗋ᥣᑯ",
+      "version": "260925",
+      "author": "hello world",
+      "homepage": "https://github.com/pdone/lx-music-source",
+      "script": "helloworld/latest.js",
+      "sha256": "12d7a289647b4f4ff8b94d4b27d06a55b7ca9b9be6ac89c602cac2052eced723",
+      "hosts": [
+        "fsandroid.tx.kugou.com",
+        "yy.zddyr.top"
+      ],
+      "rules": [
+        {
+          "platform": "kg",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&quality=128k&mainHash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "X-Client": "YYMusicSource/v1.0.0 (Android)",
+                "X-Token": "{{random:128:m}}"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "320k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&quality=320k&mainHash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "X-Client": "YYMusicSource/v1.0.0 (Android)",
+                "X-Token": "{{random:128:m}}"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "flac",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&quality=flac&mainHash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "X-Client": "YYMusicSource/v1.0.0 (Android)",
+                "X-Token": "{{random:128:m}}"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        }
+      ]
+    },
+    {
+      "id": "hyw",
+      "name": "HYWmusic_公益版",
+      "version": "v1.3.2",
+      "author": "Ryn",
+      "homepage": "https://github.com/Macrohard0001/HYWmusic_source",
+      "script": "hyw/latest.js",
+      "sha256": "aed5c0cf66239f76781a68c03958bb940ba0c73b896f52c1a1b80b5c27b3a8ba",
+      "hosts": [
+        "23.254.145.153",
+        "car-er.kuwo.cn",
+        "kw-er.kuwo.cn"
+      ],
+      "rules": [
+        {
+          "platform": "kw",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://23.254.145.153/api/music/url?songId={{songmid}}&songmid={{songmid}}&albumName={{albumName|url}}&name={{name|url}}&singer={{singer|url}}&interval={{interval|url}}&platform={{source}}&source={{source}}&quality=128k&key=6C1F-53W0-GRKI-EVFG",
+              "headers": {
+                "User-Agent": "lx-music-desktop/2.0.0",
+                "X-Card-Key": "6C1F-53W0-GRKI-EVFG"
+              }
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        },
+        {
+          "platform": "kw",
+          "quality": "320k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://23.254.145.153/api/music/url?songId={{songmid}}&songmid={{songmid}}&albumName={{albumName|url}}&name={{name|url}}&singer={{singer|url}}&interval={{interval|url}}&platform={{source}}&source={{source}}&quality=320k&key=6C1F-53W0-GRKI-EVFG",
+              "headers": {
+                "User-Agent": "lx-music-desktop/2.0.0",
+                "X-Card-Key": "6C1F-53W0-GRKI-EVFG"
+              }
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        },
+        {
+          "platform": "kw",
+          "quality": "flac",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://23.254.145.153/api/music/url?songId={{songmid}}&songmid={{songmid}}&albumName={{albumName|url}}&name={{name|url}}&singer={{singer|url}}&interval={{interval|url}}&platform={{source}}&source={{source}}&quality=flac&key=6C1F-53W0-GRKI-EVFG",
+              "headers": {
+                "User-Agent": "lx-music-desktop/2.0.0",
+                "X-Card-Key": "6C1F-53W0-GRKI-EVFG"
+              }
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        },
+        {
+          "platform": "kw",
+          "quality": "flac24bit",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://23.254.145.153/api/music/url?songId={{songmid}}&songmid={{songmid}}&albumName={{albumName|url}}&name={{name|url}}&singer={{singer|url}}&interval={{interval|url}}&platform={{source}}&source={{source}}&quality=flac24bit&key=6C1F-53W0-GRKI-EVFG",
+              "headers": {
+                "User-Agent": "lx-music-desktop/2.0.0",
+                "X-Card-Key": "6C1F-53W0-GRKI-EVFG"
+              }
+            }
+          ],
+          "audio": "{{s0:data.url}}"
+        }
+      ]
+    },
+    {
+      "id": "jiexiang",
+      "name": "杰翔聚合音源",
+      "version": "2.4.8",
+      "author": "https://qm.qq.com/cgi-bin/qm/qr?k=dEBGYbmu1lIRp7bAgHFim0W1uDsYl9v5&jump_from=webapi&authKey=fmTG96MhfqDQ5KARA/OvnuWAigCAloClvYhtSiEQd0jQneXmGons54BwlAh1+bUi",
+      "homepage": "https://github.com/baiji6/molanyinyueyuan",
+      "script": "jiexiang/latest.js",
+      "sha256": "088bb5d6daf0b416c01e90fe6ba011936f141ee90f11fe7aed0fd3c5b00ef563",
+      "hosts": [
+        "fsandroid.tx.kugou.com",
+        "yy.zddyr.top"
+      ],
+      "rules": [
+        {
+          "platform": "kg",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&quality=128k&songmid={{songmid}}&albumId={{albumId}}&mainHash={{_types.128k.hash}}&hash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "320k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&quality=320k&songmid={{songmid}}&albumId={{albumId}}&mainHash={{_types.128k.hash}}&hash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        }
+      ]
+    },
+    {
+      "id": "xinghai",
+      "name": "星海音乐源",
+      "version": "v3.2.23",
+      "author": "万去了了 / 科学大魔王",
+      "homepage": "https://zddyr.top/",
+      "script": "xinghai/latest.js",
+      "sha256": "32354bd9c539e15c96cf3c3bbeff862ea446b17097eb40730ed0a14b3f400cee",
+      "hosts": [
+        "fsandroid.tx.kugou.com",
+        "yy.kxwa.top"
+      ],
+      "rules": [
+        {
+          "platform": "kg",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/token.php?device_id=lx-online-{{random:10:l}}",
+              "headers": {
+                "User-Agent": "lx-music",
+                "X-Client": "XingHaiMusicSource/v3.2.23 (unknown)"
+              }
+            },
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/?source={{source}}&quality=128k&songmid={{songmid}}&albumId={{albumId}}&mainHash={{_types.128k.hash}}&hash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "lx-music",
+                "X-Client": "XingHaiMusicSource/v3.2.23 (unknown)",
+                "X-Token": "{{s0:data.token}}"
+              }
+            }
+          ],
+          "audio": "{{s1:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "320k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/token.php?device_id=lx-online-{{random:10:l}}",
+              "headers": {
+                "User-Agent": "lx-music",
+                "X-Client": "XingHaiMusicSource/v3.2.23 (unknown)"
+              }
+            },
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/?source={{source}}&quality=320k&songmid={{songmid}}&albumId={{albumId}}&mainHash={{_types.128k.hash}}&hash={{_types.320k.hash}}",
+              "headers": {
+                "User-Agent": "lx-music",
+                "X-Client": "XingHaiMusicSource/v3.2.23 (unknown)",
+                "X-Token": "{{s0:data.token}}"
+              }
+            }
+          ],
+          "audio": "{{s1:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "flac",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/token.php?device_id=lx-online-{{random:10:l}}",
+              "headers": {
+                "User-Agent": "lx-music",
+                "X-Client": "XingHaiMusicSource/v3.2.23 (unknown)"
+              }
+            },
+            {
+              "method": "GET",
+              "url": "https://yy.kxwa.top/lx/api/?source={{source}}&quality=flac&songmid={{songmid}}&albumId={{albumId}}&mainHash={{_types.128k.hash}}&hash={{_types.flac.hash}}",
+              "headers": {
+                "User-Agent": "lx-music",
+                "X-Client": "XingHaiMusicSource/v3.2.23 (unknown)",
+                "X-Token": "{{s0:data.token}}"
+              }
+            }
+          ],
+          "audio": "{{s1:url}}"
+        }
+      ]
+    },
+    {
+      "id": "xinglan",
+      "name": "星澜聚合音源 (StellarWave)",
+      "version": "v4.0.2",
+      "author": "星澜团队",
+      "homepage": "https://github.com/your-repo/StellarWave",
+      "script": "xinglan/latest.js",
+      "sha256": "d186346cec8f813dc447bebcc4d5a29a5ad41f62c90102edb196d67cc870eaf2",
+      "hosts": [
+        "bd-bj.kuwo.cn",
+        "bd-er.kuwo.cn",
+        "car-bj.kuwo.cn",
+        "fsandroid.tx.kugou.com",
+        "yy.zddyr.top"
+      ],
+      "rules": [
+        {
+          "platform": "kw",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&name={{name|url}}&singer={{singer|url}}&songmid={{songmid}}&interval={{interval|url}}&albumName={{albumName|url}}&quality=128k",
+              "headers": {
+                "User-Agent": "Mozilla/5.0"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kw",
+          "quality": "320k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&name={{name|url}}&singer={{singer|url}}&songmid={{songmid}}&interval={{interval|url}}&albumName={{albumName|url}}&quality=320k",
+              "headers": {
+                "User-Agent": "Mozilla/5.0"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "128k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&quality=128k&mainHash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "320k",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&quality=320k&mainHash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        },
+        {
+          "platform": "kg",
+          "quality": "flac",
+          "steps": [
+            {
+              "method": "GET",
+              "url": "https://yy.zddyr.top/lx/api/?source={{source}}&quality=flac&mainHash={{_types.128k.hash}}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0"
+              }
+            }
+          ],
+          "audio": "{{s0:url}}"
+        }
+      ]
+    }
+  ]
+}

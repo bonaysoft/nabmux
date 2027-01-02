@@ -13,6 +13,8 @@ type MusicDefinition = Definition & {
   qualities: string[]
   platform: MusicPlatform
   search: (account: unknown, q: string) => Promise<SearchTrack[]>
+  community?: boolean
+  version?: string
 }
 type SiteDefinition = Definition & {
   type: 'site'
@@ -31,7 +33,14 @@ export const directory = (locale: Locale) =>
     name: nameIn(d.name, locale),
     type: d.type,
     ...(d.type === 'music'
-      ? { importable: d.importable, fields: d.fields, required: d.required, qualities: d.qualities }
+      ? {
+          importable: d.importable,
+          fields: d.fields,
+          required: d.required,
+          qualities: d.qualities,
+          ...(d.community && { community: true }),
+          ...(d.version && { version: d.version }),
+        }
       : {}),
     browserSync: d.type === 'music' && !!d.platform.browser,
     signIn: d.type === 'music' ? d.platform.browser?.signIn : undefined,

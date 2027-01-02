@@ -111,7 +111,13 @@ export function definitionRow(d: Definition): Row {
   return {
     ...base,
     kind,
-    note: d.required ? t.manual : d.importable ? t.optional : t.noSignIn,
+    note: d.required
+      ? t.manual
+      : d.importable
+        ? t.optional
+        : d.community
+          ? [t.community, d.version].filter(Boolean).join(' · ')
+          : t.noSignIn,
     action: { type: 'add', definition: d },
     rank: 0,
   }
